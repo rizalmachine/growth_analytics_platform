@@ -1,4 +1,4 @@
-"""The AI Analyst — a two-tier engine.
+"""The AI Analyst · a two-tier engine.
 
 Tier 1 (always on, no API key): a deterministic natural-language-to-insight
 engine. It parses an intent (metric x dimension x period x comparison) from
@@ -164,7 +164,7 @@ def h_forecast(intent):
            f"chosen by lowest backtest MAPE):\n\n"
            f"- Next month: **{_rp(nxt['forecast'])}** "
            f"(range {_rp(nxt['lower'])}–{_rp(nxt['upper'])})\n"
-           f"- Backtest MAPE — seasonal-naive {bt['seasonal_naive']}%, "
+           f"- Backtest MAPE · seasonal-naive {bt['seasonal_naive']}%, "
            f"linear {bt['linear_trend']}%, damped {bt['damped_trend']}%.")
     chart = {
         "title": {"text": "Revenue forecast", "left": "center"},
@@ -202,7 +202,7 @@ def h_anomaly(intent):
              "z": a["z"]} for a in found[:8]]
     txt = (f"Found **{len(found)} anomalies**. Most significant: "
            f"**{top['metric']} {top['direction']}** in {top['dimension']} "
-           f"around {top['label']} — {top['value']} vs expected ~{top['expected']} "
+           f"around {top['label']} · {top['value']} vs expected ~{top['expected']} "
            f"({top['deviation_pct']}%, z={top['z']}).")
     return _answer(txt, table={"columns": list(rows[0].keys()), "rows": rows},
                    sql="insights.scan_anomalies()",
@@ -424,7 +424,7 @@ def answer(text: str) -> dict:
     # no intent matched → guided suggestions
     return _answer(
         "I can answer questions about revenue, members, leads, CAC, ROAS, "
-        "conversion, and forecasts — filtered by city, channel, studio, or "
+        "conversion, and forecasts · filtered by city, channel, studio, or "
         "period. Try one of these:",
         followups=["Revenue by channel for Q3",
                    "Why did CR drop in Crestline?",

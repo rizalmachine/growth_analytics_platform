@@ -1,10 +1,10 @@
-"""Tier-2 LLM polish (optional) — multi-provider.
+"""Tier-2 LLM polish (optional) · multi-provider.
 
 Two wire formats behind one streaming interface:
   • OpenAI-compatible  (DeepSeek, OpenAI, OpenRouter, Groq, local Ollama…)
-      POST {base}/chat/completions   — SSE choices[].delta.content
+      POST {base}/chat/completions   · SSE choices[].delta.content
   • Anthropic / Claude
-      POST {base}/v1/messages        — SSE content_block_delta.delta.text
+      POST {base}/v1/messages        · SSE content_block_delta.delta.text
       headers x-api-key + anthropic-version; NO temperature on Opus 4.x
 
 Raw HTTP (httpx) is used for BOTH so the router stays uniform and transparent
@@ -138,7 +138,7 @@ def _stream_openai(cfg, question, answer_obj):
 
 
 def _stream_anthropic(cfg, question, answer_obj):
-    # Opus 4.x rejects temperature/top_p — omit them.
+    # Opus 4.x rejects temperature/top_p · omit them.
     payload = {
         "model": cfg["model"], "max_tokens": 1024, "stream": True,
         "system": SYSTEM,

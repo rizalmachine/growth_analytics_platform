@@ -1,4 +1,4 @@
-/* Growth Command Hub — SPA controller (vanilla JS, no build step).
+/* Growth Command Hub · SPA controller (vanilla JS, no build step).
    Sections: utils · ECharts theme · state/API · pages · chat · cmdk · tour. */
 'use strict';
 
@@ -18,7 +18,7 @@ const rp = n => {
 const pct = n => n == null ? '–' : n + '%';
 const api = async (path) => { const r = await fetch(path); if (!r.ok) throw new Error(r.status); return r.json(); };
 const mdInline = s => (s || '').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`(.+?)`/g, '<code>$1</code>').replace(/\n/g, '<br>');
-const organicTag = () => '<span style="color:var(--text-faint)" title="No ad spend — organic channel">— organic</span>';
+const organicTag = () => '<span style="color:var(--text-faint)" title="No ad spend (organic channel)">organic</span>';
 const toast = (m) => { const t = el('div', 'toast', m); $('#toasts').append(t); setTimeout(() => { t.style.opacity = '0'; setTimeout(() => t.remove(), 250); }, 2600); };
 
 // ---------- ECharts theme ----------
@@ -56,23 +56,50 @@ window.addEventListener('resize', () => charts.forEach(c => c.resize()));
 
 // ---------- state ----------
 const NAV = [
-  { id: 'overview', label: 'Overview', icon: 'i-overview', sub: 'Executive growth scorecard', section: 'Analytics' },
+  { id: 'overview', label: 'Overview', icon: 'i-overview', sub: 'Executive scorecard', section: 'Analytics' },
   { id: 'funnel', label: 'Funnel Explorer', icon: 'i-funnel', sub: 'Stage conversion & cohort lag' },
   { id: 'channels', label: 'Channels & Spend', icon: 'i-channel', sub: 'CAC · ROAS · channel mix' },
   { id: 'studios', label: 'Studios', icon: 'i-studio', sub: 'Per-location performance' },
   { id: 'revenue', label: 'Revenue & Targets', icon: 'i-revenue', sub: 'Plan mix & attainment' },
-  { id: 'forecast', label: 'Forecast', icon: 'i-forecast', sub: 'Revenue projection & backtest', section: 'Data Science' },
+  { id: 'forecast', label: 'Forecast', icon: 'i-forecast', sub: 'Revenue projection & backtest' },
   { id: 'anomalies', label: 'Anomalies', icon: 'i-anomaly', sub: 'Statistical outlier scanner' },
   { id: 'connectors', label: 'Data Sources', icon: 'i-database', sub: 'Connect databases, warehouses, files & APIs', section: 'Engineering' },
   { id: 'quality', label: 'Data Quality', icon: 'i-quality', sub: 'dbt tests, freshness & lineage' },
-  { id: 'sheets', label: 'Sheet Sync', icon: 'i-sheet', sub: 'Governed spreadsheet ingestion' },
+  { id: 'sheets', label: 'Data Sync', icon: 'i-sheet', sub: 'Governed sync across your sources' },
 ];
 const state = { page: 'overview', meta: null, filters: {} };
 
 // ---------- boot ----------
-(async function boot() {
+// ---------- auth gate ----------
+const CREDS = { try: 'tryon' };
+(function gate() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) document.body.classList.add('no-motion');
   applyTheme(localStorage.getItem('hub-theme') || 'dark');
+  if (sessionStorage.getItem('lumen-auth') === '1') { enterApp(); return; }
+  // show login
+  $('#login').style.display = 'grid';
+  startLoginCanvas();
+  const fill = (u, p) => { $('#loginUser').value = u; $('#loginPass').value = p; };
+  $$('.login-demo code').forEach((c, i) => c.onclick = () => fill('try', 'tryon'));
+  $('#loginForm').onsubmit = e => {
+    e.preventDefault();
+    const u = $('#loginUser').value.trim(), p = $('#loginPass').value;
+    if (CREDS[u] === p) {
+      sessionStorage.setItem('lumen-auth', '1');
+      $('#login').classList.add('hide');
+      setTimeout(() => { $('#login').style.display = 'none'; }, 520);
+      enterApp();
+    } else {
+      const card = $('#loginForm'); card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+      const err = $('#loginErr'); err.textContent = 'Incorrect username or password. Try the demo access below.'; err.classList.add('show');
+    }
+  };
+})();
+
+function enterApp() { $('#app').style.display = ''; initApp(); }
+
+async function initApp() {
+  if (state.meta) return;            // already initialized
   buildNav();
   try { state.meta = await api('/api/meta'); } catch { state.meta = { cities: [], channels: [], studios: [], months: [], llm: { enabled: false } }; }
   reflectLLM(state.meta.llm || { enabled: false });
@@ -82,7 +109,66 @@ const state = { page: 'overview', meta: null, filters: {} };
   initSettings();
   route();
   if (new URLSearchParams(location.search).get('tour') === '1') setTimeout(startTour, 600);
-})();
+}
+
+// 3D rotating point-globe on the login art (pure canvas, no deps)
+function startLoginCanvas() {
+  const cv = $('#loginCanvas'); if (!cv) return;
+  const ctx = cv.getContext('2d');
+  const accent = v('--accent'), accent2 = v('--accent-2'), cyan = v('--info');
+  let W, H, dpr = Math.min(2, window.devicePixelRatio || 1);
+  const N = 200, pts = [];
+  for (let i = 0; i < N; i++) {
+    const y = 1 - (i / (N - 1)) * 2, r = Math.sqrt(1 - y * y), th = i * 2.399963;
+    pts.push({ x: Math.cos(th) * r, y, z: Math.sin(th) * r });
+  }
+  function size() { W = cv.clientWidth; H = cv.clientHeight; cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
+  size(); window.addEventListener('resize', size);
+  let mx = 0, my = 0, tmx = 0, tmy = 0;
+  cv.parentElement.addEventListener('pointermove', e => {
+    const r = cv.getBoundingClientRect();
+    tmx = ((e.clientX - r.left) / r.width - 0.5) * 0.8; tmy = ((e.clientY - r.top) / r.height - 0.5) * 0.8;
+  });
+  let a = 0, raf;
+  const noMotion = document.body.classList.contains('no-motion');
+  function frame() {
+    a += 0.0024; mx += (tmx - mx) * 0.05; my += (tmy - my) * 0.05;
+    const cx = W * 0.62, cy = H * 0.42, R = Math.min(W, H) * 0.36;
+    ctx.clearRect(0, 0, W, H);
+    const ay = a + mx, ax = my * 0.6;
+    const proj = pts.map(p => {
+      let x = p.x, y = p.y, z = p.z;
+      let x1 = x * Math.cos(ay) - z * Math.sin(ay), z1 = x * Math.sin(ay) + z * Math.cos(ay);
+      let y2 = y * Math.cos(ax) - z1 * Math.sin(ax), z2 = y * Math.sin(ax) + z1 * Math.cos(ax);
+      const persp = 1 / (1.8 - z2);
+      return { sx: cx + x1 * R * persp * 1.6, sy: cy + y2 * R * persp * 1.6, z: z2, persp };
+    });
+    // links between near neighbors
+    for (let i = 0; i < proj.length; i++) {
+      for (let j = i + 1; j < i + 6 && j < proj.length; j++) {
+        const dx = proj[i].sx - proj[j].sx, dy = proj[i].sy - proj[j].sy;
+        const d = Math.hypot(dx, dy);
+        if (d < 70) {
+          const op = (1 - d / 70) * 0.22 * Math.max(0, (proj[i].z + proj[j].z) / 2 + 1) / 2;
+          ctx.strokeStyle = accent; ctx.globalAlpha = op; ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(proj[i].sx, proj[i].sy); ctx.lineTo(proj[j].sx, proj[j].sy); ctx.stroke();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+    proj.forEach((p, i) => {
+      const depth = (p.z + 1) / 2;
+      const rad = 0.8 + depth * 2.4;
+      ctx.fillStyle = i % 7 === 0 ? cyan : (i % 3 === 0 ? accent2 : accent);
+      ctx.globalAlpha = 0.25 + depth * 0.6;
+      ctx.beginPath(); ctx.arc(p.sx, p.sy, rad, 0, 7); ctx.fill();
+    });
+    ctx.globalAlpha = 1;
+    if (!noMotion) raf = requestAnimationFrame(frame);
+  }
+  frame();
+  if (noMotion) frame();
+}
 
 function applyTheme(t) {
   document.documentElement.dataset.theme = t;
@@ -187,7 +273,7 @@ function skeletonGrid(c, cols, n) {
   return g;
 }
 function deltaBadge(d) {
-  if (d == null) return `<span class="delta flat">—</span>`;
+  if (d == null) return `<span class="delta flat">·</span>`;
   const up = d > 0, cls = up ? 'up' : (d < 0 ? 'down' : 'flat');
   const arrow = up ? '▲' : (d < 0 ? '▼' : '–');
   return `<span class="delta ${cls}">${arrow} ${Math.abs(d)}%</span>`;
@@ -536,7 +622,7 @@ PAGES.forecast = async (c) => {
   const main = chartCard('Revenue Forecast (3-month horizon)', 'shaded = confidence band'); main.card.style.marginTop = 'var(--s4)';
   c.append(main.card);
 
-  const bt = card('Method Backtest', 'honest model comparison — 1-step rolling origin'); bt.style.marginTop = 'var(--s4)';
+  const bt = card('Method Backtest', 'honest model comparison · 1-step rolling origin'); bt.style.marginTop = 'var(--s4)';
   bt.append(sortableTable([{ key: 'method', label: 'Method' }, { key: 'mape', label: 'MAPE %' }, { key: 'note', label: '' }],
     Object.entries(d.backtest_mape).map(([k, val]) => ({ method: k.replace(/_/g, ' '), mape: val, note: k === d.best_method ? '<span class="delta up">selected</span>' : '' })),
     { mape: x => `<strong>${x}%</strong>` }));
@@ -571,8 +657,8 @@ PAGES.anomalies = async (c) => {
   const cr = chartCard('Lead → Qualified CR by City', 'rolling z-score scan');
   c.append(cr.card);
 
-  // heatmap: city × month CR — the Crestline collapse shows as a cold column
-  const heat = chartCard('CR Heatmap — City × Month', 'darker = lower conversion', 'short');
+  // heatmap: city × month CR · the Crestline collapse shows as a cold column
+  const heat = chartCard('CR Heatmap · City × Month', 'darker = lower conversion', 'short');
   heat.card.style.marginTop = 'var(--s4)';
   c.append(heat.card);
   const cities = [...new Set(d.city_cr.map(r => r.city))];
@@ -681,6 +767,34 @@ function renderSheets(c, d) {
   bar.append(syncBtn);
   c.append(bar);
 
+  // sync-source catalog: which sources feed the warehouse, and their status
+  const srcCard = card('Sync Sources', 'governed pipelines into the warehouse');
+  srcCard.style.marginTop = 'var(--s4)';
+  const sources = [
+    { name: 'Google Sheets', kind: 'Studio front-desk logs', logo: 'GS', c: 'var(--good)', state: 'active', meta: `${d.sheets.length} sheets · ${t.quarantined} quarantined`, jump: true },
+    { name: 'PostgreSQL', kind: 'App database (bookings)', logo: 'PG', c: 'var(--c5)', state: 'available', meta: 'CDC or scheduled extract' },
+    { name: 'S3 drop folder', kind: 'Partner CSV / Parquet', logo: 'S3', c: 'var(--c6)', state: 'available', meta: 'contract-validated on arrival' },
+    { name: 'Excel upload', kind: 'Ad-hoc finance files', logo: 'XL', c: 'var(--c2)', state: 'available', meta: 'drag-drop, schema-checked' },
+  ];
+  const stbl = el('div'); stbl.style.cssText = 'display:flex;flex-direction:column;gap:8px';
+  sources.forEach(s => {
+    const row = el('div'); row.style.cssText = 'display:flex;align-items:center;gap:12px;padding:11px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface-1);' + (s.jump ? 'cursor:pointer' : '');
+    row.innerHTML = `<div class="conn-logo" style="width:34px;height:34px;color:${s.c}">${s.logo}</div>
+      <div style="flex:1"><div style="font-weight:600">${s.name}</div><div style="font-size:11px;color:var(--text-faint)">${s.kind}</div></div>
+      <div style="font-size:11px;color:var(--text-dim);text-align:right">${s.meta}</div>
+      <span class="conn-status ${s.state === 'active' ? 'connected' : 'available'}">${s.state === 'active' ? '<span class="live-dot"></span> active' : 'available'}</span>`;
+    if (s.jump) row.onclick = () => document.querySelector('#sheetDetail')?.scrollIntoView({ behavior: 'smooth' });
+    stbl.append(row);
+  });
+  srcCard.append(stbl);
+  c.append(srcCard);
+
+  const detailHead = el('div', 'card-title');
+  detailHead.style.cssText = 'margin-top:var(--s5)';
+  detailHead.id = 'sheetDetail';
+  detailHead.innerHTML = '<span>Google Sheets · sync detail</span><span class="hint">per-sheet health & drift</span>';
+  c.append(detailHead);
+
   // per-sheet health cards
   const grid = el('div', 'grid cols-3'); grid.style.marginTop = 'var(--s4)';
   d.sheets.forEach(s => {
@@ -698,7 +812,7 @@ function renderSheets(c, d) {
       </div>`;
     if (drift) {
       body += `<div style="margin-top:10px;padding:9px;border-radius:8px;background:var(--bad-dim);border:1px solid rgba(251,113,133,.3)">
-        <div style="font-size:11px;color:var(--bad);font-weight:600;margin-bottom:4px">⚠ SCHEMA DRIFT — quarantined</div>`;
+        <div style="font-size:11px;color:var(--bad);font-weight:600;margin-bottom:4px">⚠ SCHEMA DRIFT · quarantined</div>`;
       s.drift.forEach(dr => {
         body += `<div style="font-size:12px;margin-top:6px">Unknown column <code>${dr.unknown_header}</code><br>
           → suggest <strong>${dr.suggestion}</strong> <span class="pill">${Math.round(dr.confidence * 100)}% conf</span>
@@ -738,7 +852,7 @@ PAGES.connectors = async (c) => {
     <div style="font-size:var(--fs-xl);font-weight:700;letter-spacing:-.02em">Connect data from anywhere</div>
     <div style="color:var(--text-dim);margin-top:6px;max-width:680px;line-height:1.6">
       The hub speaks to databases, cloud warehouses, data lakes, spreadsheets, and REST APIs through one
-      governed semantic layer. The <b>AI Analyst queries across every connected source</b> — so a single
+      governed semantic layer. The <b>AI Analyst queries across every connected source</b> · so a single
       question can join product data, billing, and a spreadsheet without you writing the SQL.</div>`;
   c.append(hero);
 
@@ -757,7 +871,7 @@ PAGES.connectors = async (c) => {
     { name: 'MySQL', kind: 'OLTP database', logo: 'MY', c: '#fbbf24', status: 'available', desc: 'Secondary operational store; CDC or batch extract.', foot: 'connector ready' },
     { name: 'Excel / CSV upload', kind: 'Flat files', logo: 'XL', c: '#34d399', status: 'available', desc: 'Drag-drop ad-hoc files; validated against a contract before load.', foot: 'connector ready' },
     { name: 'REST / Webhook API', kind: 'API source', logo: 'API', c: '#6d7dff', status: 'available', desc: 'Pull from any JSON API on a schedule, or receive webhooks.', foot: 'connector ready' },
-    { name: 'Stripe', kind: 'Billing / SaaS', logo: 'ST', c: '#a78bfa', status: 'beta', desc: 'Subscriptions, invoices & MRR — joined to product data by customer.', foot: 'beta' },
+    { name: 'Stripe', kind: 'Billing / SaaS', logo: 'ST', c: '#a78bfa', status: 'beta', desc: 'Subscriptions, invoices & MRR · joined to product data by customer.', foot: 'beta' },
     { name: 'Kafka / Streams', kind: 'Event stream', logo: 'KF', c: '#fb7185', status: 'beta', desc: 'Real-time event ingestion into the lake for near-live metrics.', foot: 'beta' },
   ];
 
@@ -784,7 +898,7 @@ PAGES.connectors = async (c) => {
     card_.onclick = () => {
       if (cn.status === 'connected' && cn.name.includes('Sheets')) go('sheets');
       else if (cn.status === 'connected') go('quality');
-      else toast(`${cn.name} connector — configure with a connection string in deployment.`);
+      else toast(`${cn.name} connector · configure with a connection string in deployment.`);
     };
     grid.append(card_);
   });
@@ -825,7 +939,7 @@ function wireChrome() {
 
 // ---------- AI settings modal ----------
 const PROVIDER_HINT = {
-  deepseek: 'DeepSeek — OpenAI-compatible. Default model: deepseek-chat',
+  deepseek: 'DeepSeek · OpenAI-compatible. Default model: deepseek-chat',
   anthropic: 'Claude (Anthropic). Default model: claude-opus-4-8 · also claude-haiku-4-5, claude-sonnet-4-6',
   openai: 'Any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, local Ollama). Default: gpt-4o-mini',
 };
@@ -878,7 +992,7 @@ function initChat() {
   ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; });
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#chatForm').requestSubmit(); } });
   $('#chatForm').onsubmit = e => { e.preventDefault(); const q = ta.value.trim(); if (q) { ta.value = ''; ta.style.height = 'auto'; sendChat(q); } };
-  botSay({ text: `Hi! I'm your **AI Analyst** for FitFlow Studios. Ask me about revenue, members, CAC, ROAS, conversion, forecasts or anomalies — in English or Indonesian.`,
+  botSay({ text: `Hi! I'm your **AI Analyst** for FitFlow Studios. Ask me about revenue, members, CAC, ROAS, conversion, forecasts or anomalies · in English or Indonesian.`,
     followups: ['Revenue by channel for Q3', 'Kenapa CR Crestline turun September?', 'Which studios miss target?', 'Forecast next month revenue'] });
 }
 function addMsg(role) { const m = el('div', `msg ${role}`); const b = el('div', 'bubble'); m.append(b); $('#chatBody').append(m); $('#chatBody').scrollTop = 1e6; return b; }
@@ -908,7 +1022,7 @@ async function sendChat(q) {
   try {
     // try streaming endpoint; fall back to JSON
     const res = await fetch('/api/ask/stream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q }) });
-    if (res.status === 429) { typing.closest('.msg').remove(); botSay({ text: '⏳ Rate limit reached — try again in a moment.' }); return; }
+    if (res.status === 429) { typing.closest('.msg').remove(); botSay({ text: '⏳ Rate limit reached · try again in a moment.' }); return; }
     const reader = res.body.getReader(); const dec = new TextDecoder();
     let buf = '', answer = null, narration = '';
     typing.closest('.msg').remove();
@@ -978,9 +1092,9 @@ function paintCmdk() {
 const TOUR = [
   { sel: '[data-tour="kpi"]', title: '1 · Live KPIs', body: 'Every tile is a real aggregate from the warehouse with month-over-month deltas. No hardcoded numbers.' },
   { sel: '[data-tour="insights"]', title: '2 · Auto-Insights', body: 'This feed is generated by an anomaly + target-pace engine. Click any item to jump into a pre-filtered view.' },
-  { sel: '[data-tour="anomalystory"]', title: '3 · The story it found', body: "Crestline's lead quality collapses from September — visible here, hidden in blended averages. The AI explains why.", page: 'overview' },
-  { sel: '#fab', title: '4 · AI Analyst (no API key)', body: 'Ask in Indonesian or English. Answers carry real numbers, a chart, and the SQL provenance — all from a deterministic engine.' },
-  { sel: '[data-tour="lineage"]', title: '5 · Real dbt lineage', body: 'Parsed live from dbt manifest.json — staging → marts. This is the data-engineering proof.', page: 'quality' },
+  { sel: '[data-tour="anomalystory"]', title: '3 · The story it found', body: "Crestline's lead quality collapses from September · visible here, hidden in blended averages. The AI explains why.", page: 'overview' },
+  { sel: '#fab', title: '4 · AI Analyst (no API key)', body: 'Ask in Indonesian or English. Answers carry real numbers, a chart, and the SQL provenance · all from a deterministic engine.' },
+  { sel: '[data-tour="lineage"]', title: '5 · Real dbt lineage', body: 'Parsed live from dbt manifest.json · staging → marts. This is the data-engineering proof.', page: 'quality' },
 ];
 let tourIdx = 0;
 async function startTour() {
@@ -1009,5 +1123,5 @@ async function showTourStep() {
   target.scrollIntoView({ block: 'center', behavior: 'smooth' });
   const cleanup = () => { target.style.outline = ''; layer.remove(); };
   $('#tourSkip').onclick = cleanup;
-  $('#tourNext').onclick = () => { cleanup(); tourIdx++; if (tourIdx < TOUR.length) showTourStep(); else toast('Tour complete — explore freely!'); };
+  $('#tourNext').onclick = () => { cleanup(); tourIdx++; if (tourIdx < TOUR.length) showTourStep(); else toast('Tour complete · explore freely!'); };
 }

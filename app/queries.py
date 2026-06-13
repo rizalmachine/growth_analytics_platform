@@ -1,4 +1,4 @@
-"""All warehouse reads live here. SQL only touches mart/dim tables — there is
+"""All warehouse reads live here. SQL only touches mart/dim tables · there is
 no string interpolation of user input; every filter is a bound parameter and
 every dimension value is validated against a known allow-list (`dimensions()`).
 
@@ -166,7 +166,7 @@ def trend_monthly(filters: dict | None = None) -> list[dict]:
 
 
 def city_cr_matrix() -> list[dict]:
-    """Lead->qualified CR per city per month — surfaces the Crestline story."""
+    """Lead->qualified CR per city per month · surfaces the Crestline story."""
     return db.rows("""
         select year_month, city, cr_lead_qualified_pct
         from main_marts.mart_executive_scorecard order by city, year_month""")
@@ -194,8 +194,24 @@ def funnel(filters: dict | None = None) -> dict:
 
 
 def cohort_lag(filters: dict | None = None) -> list[dict]:
-    """Distribution of lead->purchase lag in days (point-in-time correct)."""
-    rw, rp = _rev_where(filters, alias_join=True)
+    """Distribution of lead->purchase lag in days (point-in-time correct).
+    Filters apply to the `atom` CTE columns (alias a), so build the WHERE
+    against `a.` rather than the dim aliases used elsewhere."""
+    f = filters or {}
+    clauses, rp = [], []
+    dims = dimensions()
+    studio_set = f.get("studio") in dims["studio_codes"]
+    if f.get("city") in dims["cities"] and not studio_set:
+        clauses.append("a.city = ?"); rp.append(f["city"])
+    if f.get("channel") in dims["channels"]:
+        clauses.append("a.channel_name = ?"); rp.append(f["channel"])
+    if studio_set:
+        clauses.append("a.studio_code = ?"); rp.append(f["studio"])
+    if f.get("month_from"):
+        clauses.append("strftime(r.sold_date,'%Y-%m') >= ?"); rp.append(f["month_from"])
+    if f.get("month_to"):
+        clauses.append("strftime(r.sold_date,'%Y-%m') <= ?"); rp.append(f["month_to"])
+    rw = (" where " + " and ".join(clauses)) if clauses else ""
     return db.rows(f"""
         with atom as (
             select a.lead_id, a.created_date, s.city, s.studio_code, c.channel_name

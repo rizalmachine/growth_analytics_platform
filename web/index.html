@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Growth Command Hub — FitFlow Studios</title>
+  <title>Lumen · FitFlow Studios</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/app.css">
@@ -37,20 +37,46 @@
     <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
   </defs></svg>
 
-  <div class="app" id="app">
+  <!-- login landing -->
+  <div id="login" class="login">
+    <div class="login-art">
+      <canvas id="loginCanvas"></canvas>
+      <div class="login-art-copy">
+        <div class="login-logo"><div class="brand-mark" style="width:42px;height:42px"><svg><use href="#i-logo"/></svg></div><span>Lumen</span></div>
+        <h1>See&nbsp;everything.<br>Decide&nbsp;in&nbsp;seconds.</h1>
+        <p>An AI analytics command center. Ask in plain language, get the real number with the chart and the SQL behind it. Connect any source; the analyst reads across all of them.</p>
+        <div class="login-badges">
+          <span class="lbadge">Bilingual AI analyst</span>
+          <span class="lbadge">Any database, lake or sheet</span>
+          <span class="lbadge">Forecasts &amp; anomaly scanning</span>
+        </div>
+      </div>
+    </div>
+    <div class="login-form-wrap">
+      <form class="login-card" id="loginForm" autocomplete="on">
+        <div class="login-brand"><div class="brand-mark" style="width:34px;height:34px"><svg><use href="#i-logo"/></svg></div>
+          <div><div style="font-weight:700;font-size:16px;letter-spacing:-.01em">Lumen</div><div style="font-size:11px;color:var(--text-faint)">FitFlow Studios workspace</div></div></div>
+        <h2>Welcome back</h2>
+        <p class="login-sub">Sign in to continue to your dashboards.</p>
+        <div class="field"><label>Username</label><input class="input" id="loginUser" placeholder="username" autocomplete="username"></div>
+        <div class="field"><label>Password</label><input class="input" id="loginPass" type="password" placeholder="password" autocomplete="current-password"></div>
+        <div class="login-err" id="loginErr"></div>
+        <button class="btn primary login-btn" type="submit"><span>Sign in</span></button>
+        <div class="login-demo">Demo access &nbsp;<code>try</code>&nbsp; / &nbsp;<code>tryon</code></div>
+      </form>
+    </div>
+  </div>
+
+  <div class="app" id="app" style="display:none">
     <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="brand-mark"><svg><use href="#i-logo"/></svg></div>
         <div class="brand-text">
-          <div class="brand-name">Growth Command</div>
+          <div class="brand-name">Lumen</div>
           <div class="brand-sub">FitFlow Studios</div>
         </div>
       </div>
       <nav class="nav" id="nav"></nav>
-      <div class="side-foot">
-        <div>Synthetic demo data</div>
-        <div style="margin-top:4px"><span class="kbd">⌘K</span> — jump to any page or ask the AI</div>
-      </div>
     </aside>
 
     <div class="main">
@@ -58,7 +84,7 @@
         <button class="icon-btn" id="toggleSidebar" aria-label="Toggle sidebar"><svg><use href="#i-menu"/></svg></button>
         <div>
           <div class="page-title" id="pageTitle">Overview</div>
-          <div class="page-sub" id="pageSub">Executive growth scorecard</div>
+          <div class="page-sub" id="pageSub">Executive scorecard</div>
         </div>
         <div class="spacer"></div>
         <div class="filter" id="filterBar"></div>
@@ -103,7 +129,7 @@
       <div class="avatar" style="width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--accent-2));display:grid;place-items:center"><svg style="width:17px;height:17px;color:#fff"><use href="#i-ai"/></svg></div>
       <div>
         <div style="font-weight:650">Upgrade the AI Analyst</div>
-        <div class="page-sub">Plug in a real LLM — or keep the built-in engine</div>
+        <div class="page-sub">Plug in a real LLM · or keep the built-in engine</div>
       </div>
       <button class="icon-btn" id="aiModalClose" aria-label="Close"><svg><use href="#i-close"/></svg></button>
     </div>
@@ -116,22 +142,22 @@
           <button data-prov="anthropic">Claude</button>
           <button data-prov="openai">OpenAI-compat</button>
         </div>
-        <span class="hint" id="aiProviderHint">DeepSeek — OpenAI-compatible. Default model: deepseek-chat</span>
+        <span class="hint" id="aiProviderHint">DeepSeek · OpenAI-compatible. Default model: deepseek-chat</span>
       </div>
       <div class="field">
         <label>API key</label>
         <input class="input" id="aiKey" type="password" placeholder="sk-…" autocomplete="off">
-        <span class="hint">Stored in this server's memory for the session only — never sent to the browser or committed.</span>
+        <span class="hint">Stored in this server's memory for the session only · never sent to the browser or committed.</span>
       </div>
       <div class="field">
-        <label>Model <span class="hint">(optional — leave blank for the default)</span></label>
+        <label>Model <span class="hint">(optional · leave blank for the default)</span></label>
         <input class="input" id="aiModel" placeholder="auto">
       </div>
       <div style="display:flex;gap:8px">
         <button class="btn primary" id="aiSave"><svg><use href="#i-check"/></svg> Test & connect</button>
         <button class="btn" id="aiDisconnect">Use built-in engine</button>
       </div>
-      <div class="flow-note" style="margin-top:4px">How it works: the deterministic engine computes the real numbers from SQL, then the LLM only <b>rewrites</b> them into fluent prose — it never invents figures. Switch providers anytime.</div>
+      <div class="flow-note" style="margin-top:4px">How it works: the deterministic engine computes the real numbers from SQL, then the LLM only <b>rewrites</b> them into fluent prose · it never invents figures. Switch providers anytime.</div>
     </div>
   </div>
 

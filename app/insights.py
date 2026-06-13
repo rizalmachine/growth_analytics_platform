@@ -1,5 +1,5 @@
 """Data-science layer: anomaly detection, forecasting, and an auto-generated
-insights feed. Pure Python + SQL aggregates — no heavyweight ML deps, so the
+insights feed. Pure Python + SQL aggregates · no heavyweight ML deps, so the
 logic is transparent and every number is reproducible.
 """
 from __future__ import annotations
@@ -181,14 +181,14 @@ def forecast_revenue(horizon: int = 3) -> dict:
 
 def insights_feed(limit: int = 6) -> list[dict]:
     """Plain-language bullets for the Overview. Generated from anomalies +
-    league extremes + target pace — each carries a severity and a deep link."""
+    league extremes + target pace · each carries a severity and a deep link."""
     feed: list[dict] = []
 
     for a in scan_anomalies()[:3]:
         arrow = "▼" if a["direction"] == "drop" else "▲"
         feed.append({
             "severity": "alert" if a["direction"] == "drop" else "info",
-            "title": f"{a['metric']} {a['direction']} — {a['dimension']}",
+            "title": f"{a['metric']} {a['direction']} · {a['dimension']}",
             "detail": (f"{arrow} {abs(a['deviation_pct'])}% vs expected "
                        f"({a['value']} vs ~{a['expected']}{a['unit'] if a['unit']=='%' else ''}) "
                        f"around {a['label']}"),
@@ -202,7 +202,7 @@ def insights_feed(limit: int = 6) -> list[dict]:
         if best:
             feed.append({
                 "severity": "good",
-                "title": f"Best ROAS channel — {best['channel']}",
+                "title": f"Best ROAS channel · {best['channel']}",
                 "detail": f"ROAS {best['roas']}× on {best['members']} members "
                           f"({best['group']}).",
                 "filter": {"channel": best["channel"]},

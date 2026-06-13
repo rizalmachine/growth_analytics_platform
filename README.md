@@ -1,11 +1,20 @@
-# Growth Command Hub
+# Lumen
 
-A dark, premium **growth-analytics command center** for *FitFlow Studios* — a
-fictional 12-studio fitness chain. Executive scorecard, funnel explorer,
-channel economics, revenue forecasting, a statistical anomaly scanner, live
-dbt data-quality + lineage, governed spreadsheet ingestion, and an **AI Analyst
-that answers questions in Indonesian or English with real numbers, charts, and
-the SQL provenance — with zero API key required.**
+> *Repo folder is still `growth-command-hub/`; the product is named **Lumen**.*
+
+A premium **analytics command center** for *FitFlow Studios*, a fictional
+12-studio fitness chain. Solarized light/dark themes, a 3D login landing,
+executive scorecard, funnel explorer, channel economics, revenue forecasting,
+a statistical anomaly scanner, live dbt data-quality + lineage, governed
+multi-source data sync, and an **AI Analyst that answers in Indonesian or
+English with real numbers, charts, and the SQL behind them — no API key
+required**, with one-click upgrade to DeepSeek or Claude.
+
+**Demo login:** `try` / `tryon`.
+
+> **100% synthetic data. Fictional company.** No real brands, customers, or
+> numbers. The warehouse is reused from the companion `funnel-warehouse`
+> project (also synthetic).
 
 > **100% synthetic data. Fictional company.** No real brands, customers, or
 > numbers. The warehouse is reused from the companion `funnel-warehouse`
