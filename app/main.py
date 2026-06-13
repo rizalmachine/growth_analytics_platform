@@ -11,8 +11,9 @@ from pathlib import Path
 from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
-from . import analyst, insights, queries, quality
+from . import analyst, insights, llm, queries, quality
 from .config import settings
 from .llm import polish_stream
 from .rate_limit import limiter
@@ -45,15 +46,43 @@ async def access_log(request: Request, call_next):
 @app.get("/api/health")
 def health():
     return {"status": "ok", "company": settings.company_name,
-            "llm_enabled": settings.llm_enabled,
-            "db": Path(settings.db_path).name}
+            "llm": llm.status(), "db": Path(settings.db_path).name}
 
 
 @app.get("/api/meta")
 def meta():
     d = queries.dimensions()
     return {"company": settings.company_name, "currency": settings.currency,
-            "llm_enabled": settings.llm_enabled, **d}
+            "llm": llm.status(), **d}
+
+
+class LLMSettings(BaseModel):
+    provider: str | None = None      # anthropic | deepseek | openai
+    api_key: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    test: bool = False
+
+
+@app.get("/api/settings/llm")
+def get_llm_settings():
+    return llm.status()
+
+
+@app.post("/api/settings/llm")
+def set_llm_settings(s: LLMSettings):
+    if s.test and s.api_key:
+        probe = llm.test_connection(s.model_dump())
+        if not probe["ok"]:
+            return JSONResponse({"ok": False, **probe}, status_code=400)
+    llm.configure(s.provider, s.api_key, s.base_url, s.model)
+    return {"ok": True, **llm.status()}
+
+
+@app.post("/api/settings/llm/clear")
+def clear_llm_settings():
+    llm.configure(None, None, None, None)
+    return {"ok": True, **llm.status()}
 
 
 # ---- pages --------------------------------------------------------------
@@ -152,7 +181,7 @@ async def ask(request: Request):
     if not q:
         return JSONResponse({"error": "empty question"}, status_code=400)
     ans = analyst.answer(q)
-    ans["llm_available"] = settings.llm_enabled
+    ans["llm_available"] = llm.enabled()
     return ans
 
 
@@ -170,8 +199,8 @@ async def ask_stream(request: Request):
     def gen():
         # 1) ship the structured answer immediately (chart/table/provenance)
         yield f"event: answer\ndata: {json.dumps(ans, default=str)}\n\n"
-        # 2) narrate
-        if settings.llm_enabled:
+        # 2) narrate (real LLM if configured, else the deterministic text)
+        if llm.enabled():
             for chunk in polish_stream(q, ans):
                 yield f"event: token\ndata: {json.dumps({'t': chunk})}\n\n"
         else:

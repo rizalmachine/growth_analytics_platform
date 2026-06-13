@@ -15,12 +15,19 @@ the SQL provenance — with zero API key required.**
 
 ## Why it's interesting
 
-- **AI Analyst without a cloud dependency.** A deterministic
-  natural-language-to-SQL engine parses intent (metric × dimension × period ×
-  comparison) from bilingual text, runs *parameterized, mart-only* queries, and
-  returns prose + an ECharts chart + the query provenance. An optional
-  OpenAI-compatible LLM (set `LLM_API_KEY`) adds fluent narration on top — but
-  every number still comes from the engine ("no naked numbers").
+- **AI Analyst that works with no key — and upgrades to a real LLM in one click.**
+  A deterministic natural-language-to-SQL engine parses intent (metric ×
+  dimension × period × comparison) from bilingual text, runs *parameterized,
+  mart-only* queries, and returns prose + an ECharts chart + the query
+  provenance. Open the ⚙️ settings to plug in **DeepSeek or Claude (Anthropic)**
+  — or any OpenAI-compatible endpoint — and the model adds fluent narration on
+  top. Every number still comes from the engine ("no naked numbers").
+- **Connect data from anywhere.** A Data Sources page presents a connector
+  catalog — Postgres, BigQuery, Snowflake, S3/data-lake, Sheets, Excel, REST,
+  Kafka — framed as one governed semantic layer the AI Analyst queries across.
+- **Premium, themeable UI.** Light/dark toggle, command palette (⌘K), Sankey
+  acquisition flow, a city×month CR heatmap, an interactive dbt lineage graph,
+  animated KPI counters, and 3D card tilt.
 - **It finds the story itself.** A rolling z-score scanner flags that
   *Crestline's* lead-quality collapses from September (−27.5%, z ≈ −7.4) while
   blended averages stay flat. The AI explains *why* (largest-drag channel),
@@ -40,6 +47,20 @@ the SQL provenance — with zero API key required.**
 
 FastAPI · DuckDB (read-only) · vanilla JS SPA + ECharts · pytest. No build
 step, no framework lock-in. Everything runs locally.
+
+## Connect a real AI model (optional)
+
+The chat works fully with **zero configuration**. To add LLM narration, click
+the ⚙️ icon (top-right) → pick a provider → paste your key → *Test & connect*:
+
+| Provider | Picks | Default model |
+|---|---|---|
+| **DeepSeek** | OpenAI-compatible | `deepseek-chat` |
+| **Claude** | Anthropic `/v1/messages` | `claude-opus-4-8` (or `claude-haiku-4-5`, `claude-sonnet-4-6`) |
+| **OpenAI-compat** | OpenAI / OpenRouter / Groq / Ollama | `gpt-4o-mini` |
+
+The key stays in server memory for the session only — never sent to the
+browser, never committed. You can also preset it via `.env` (see `.env.example`).
 
 ## Quickstart
 

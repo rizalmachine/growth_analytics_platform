@@ -30,6 +30,11 @@
     <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 21h16"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+    <symbol id="i-database" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></symbol>
   </defs></svg>
 
   <div class="app" id="app">
@@ -44,7 +49,7 @@
       <nav class="nav" id="nav"></nav>
       <div class="side-foot">
         <div>Synthetic demo data</div>
-        <div style="margin-top:4px">Press <span class="kbd">⌘K</span> for commands</div>
+        <div style="margin-top:4px"><span class="kbd">⌘K</span> — jump to any page or ask the AI</div>
       </div>
     </aside>
 
@@ -57,7 +62,9 @@
         </div>
         <div class="spacer"></div>
         <div class="filter" id="filterBar"></div>
-        <button class="cmdk-btn hide-sm" id="cmdkOpen"><svg style="width:14px;height:14px"><use href="#i-search"/></svg> Search… <span class="kbd">⌘K</span></button>
+        <button class="cmdk-btn hide-sm" id="cmdkOpen" title="Quick navigation & ask AI"><svg style="width:14px;height:14px"><use href="#i-search"/></svg> Jump to… <span class="kbd">⌘K</span></button>
+        <button class="icon-btn theme-toggle" id="themeToggle" title="Toggle light / dark" aria-label="Toggle theme"><svg><use href="#i-moon"/></svg></button>
+        <button class="icon-btn" id="aiSettings" title="Connect a real AI model" aria-label="AI settings"><svg><use href="#i-settings"/></svg></button>
       </header>
       <main class="content" id="content"></main>
     </div>
@@ -88,6 +95,44 @@
   <div class="cmdk" id="cmdk" role="dialog" aria-label="Command palette">
     <input id="cmdkInput" placeholder="Jump to a page or metric…" autocomplete="off">
     <div class="cmdk-list" id="cmdkList"></div>
+  </div>
+
+  <!-- AI settings modal -->
+  <div class="modal" id="aiModal" role="dialog" aria-label="AI settings">
+    <div class="modal-head">
+      <div class="avatar" style="width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--accent-2));display:grid;place-items:center"><svg style="width:17px;height:17px;color:#fff"><use href="#i-ai"/></svg></div>
+      <div>
+        <div style="font-weight:650">Upgrade the AI Analyst</div>
+        <div class="page-sub">Plug in a real LLM — or keep the built-in engine</div>
+      </div>
+      <button class="icon-btn" id="aiModalClose" aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="status-line off" id="aiStatusLine"><span class="status-dot"></span><span id="aiStatusText">Using built-in deterministic engine (no key needed)</span></div>
+      <div class="field">
+        <label>Provider</label>
+        <div class="seg" id="aiProvider">
+          <button data-prov="deepseek" class="on">DeepSeek</button>
+          <button data-prov="anthropic">Claude</button>
+          <button data-prov="openai">OpenAI-compat</button>
+        </div>
+        <span class="hint" id="aiProviderHint">DeepSeek — OpenAI-compatible. Default model: deepseek-chat</span>
+      </div>
+      <div class="field">
+        <label>API key</label>
+        <input class="input" id="aiKey" type="password" placeholder="sk-…" autocomplete="off">
+        <span class="hint">Stored in this server's memory for the session only — never sent to the browser or committed.</span>
+      </div>
+      <div class="field">
+        <label>Model <span class="hint">(optional — leave blank for the default)</span></label>
+        <input class="input" id="aiModel" placeholder="auto">
+      </div>
+      <div style="display:flex;gap:8px">
+        <button class="btn primary" id="aiSave"><svg><use href="#i-check"/></svg> Test & connect</button>
+        <button class="btn" id="aiDisconnect">Use built-in engine</button>
+      </div>
+      <div class="flow-note" style="margin-top:4px">How it works: the deterministic engine computes the real numbers from SQL, then the LLM only <b>rewrites</b> them into fluent prose — it never invents figures. Switch providers anytime.</div>
+    </div>
   </div>
 
   <div class="toasts" id="toasts"></div>

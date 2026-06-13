@@ -18,6 +18,7 @@ const rp = n => {
 const pct = n => n == null ? '–' : n + '%';
 const api = async (path) => { const r = await fetch(path); if (!r.ok) throw new Error(r.status); return r.json(); };
 const mdInline = s => (s || '').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`(.+?)`/g, '<code>$1</code>').replace(/\n/g, '<br>');
+const organicTag = () => '<span style="color:var(--text-faint)" title="No ad spend — organic channel">— organic</span>';
 const toast = (m) => { const t = el('div', 'toast', m); $('#toasts').append(t); setTimeout(() => { t.style.opacity = '0'; setTimeout(() => t.remove(), 250); }, 2600); };
 
 // ---------- ECharts theme ----------
@@ -62,7 +63,8 @@ const NAV = [
   { id: 'revenue', label: 'Revenue & Targets', icon: 'i-revenue', sub: 'Plan mix & attainment' },
   { id: 'forecast', label: 'Forecast', icon: 'i-forecast', sub: 'Revenue projection & backtest', section: 'Data Science' },
   { id: 'anomalies', label: 'Anomalies', icon: 'i-anomaly', sub: 'Statistical outlier scanner' },
-  { id: 'quality', label: 'Data Quality', icon: 'i-quality', sub: 'dbt tests, freshness & lineage', section: 'Engineering' },
+  { id: 'connectors', label: 'Data Sources', icon: 'i-database', sub: 'Connect databases, warehouses, files & APIs', section: 'Engineering' },
+  { id: 'quality', label: 'Data Quality', icon: 'i-quality', sub: 'dbt tests, freshness & lineage' },
   { id: 'sheets', label: 'Sheet Sync', icon: 'i-sheet', sub: 'Governed spreadsheet ingestion' },
 ];
 const state = { page: 'overview', meta: null, filters: {} };
@@ -70,15 +72,30 @@ const state = { page: 'overview', meta: null, filters: {} };
 // ---------- boot ----------
 (async function boot() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) document.body.classList.add('no-motion');
+  applyTheme(localStorage.getItem('hub-theme') || 'dark');
   buildNav();
-  try { state.meta = await api('/api/meta'); } catch { state.meta = { cities: [], channels: [], studios: [], months: [] }; }
-  $('#chatMode').textContent = state.meta.llm_enabled ? 'LLM + engine' : 'deterministic engine';
+  try { state.meta = await api('/api/meta'); } catch { state.meta = { cities: [], channels: [], studios: [], months: [], llm: { enabled: false } }; }
+  reflectLLM(state.meta.llm || { enabled: false });
   buildFilters();
   wireChrome();
   initChat();
+  initSettings();
   route();
   if (new URLSearchParams(location.search).get('tour') === '1') setTimeout(startTour, 600);
 })();
+
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  localStorage.setItem('hub-theme', t);
+  const use = $('#themeToggle')?.querySelector('use');
+  if (use) use.setAttribute('href', t === 'light' ? '#i-sun' : '#i-moon');
+  if (state.page && charts.size) route();   // re-render charts with theme colors
+}
+function reflectLLM(llm) {
+  state.llm = llm;
+  $('#chatMode').textContent = llm.enabled
+    ? `${llm.provider} · ${llm.model}` : 'built-in engine (no key)';
+}
 
 function buildNav() {
   const nav = $('#nav'); nav.innerHTML = '';
@@ -97,18 +114,36 @@ function buildFilters() {
     const s = el('select', 'select hide-sm');
     s.append(new Option(label, ''));
     opts.forEach(o => s.append(new Option(o.label || o, o.value || o)));
-    s.onchange = () => { state.filters[key] = s.value; route(); };
+    s.onchange = () => { state.filters[key] = s.value; if (key === 'city') cascadeStudios(); route(); };
     s.dataset.filter = key;
     return s;
   };
   bar.append(mk('city', 'All cities', m.cities));
   bar.append(mk('channel', 'All channels', m.channels));
-  bar.append(mk('studio', 'All studios', (m.studios || []).map(s => ({ label: s.studio_code + ' · ' + s.city, value: s.studio_code }))));
+  bar.append(mk('studio', 'All studios', studioOptions()));
   const months = m.months || [];
   if (months.length) {
     bar.append(mk('month_from', 'From month', months));
     bar.append(mk('month_to', 'To month', months));
   }
+}
+function studioOptions(city) {
+  return (state.meta.studios || [])
+    .filter(s => !city || s.city === city)
+    .map(s => ({ label: s.studio_code + ' · ' + s.city, value: s.studio_code }));
+}
+// when a city is picked, narrow the studio dropdown to that city (prevents
+// "Arden + a Crestline studio = empty" dead ends)
+function cascadeStudios() {
+  const sel = $('#filterBar select[data-filter="studio"]'); if (!sel) return;
+  const city = state.filters.city;
+  const cur = state.filters.studio;
+  sel.innerHTML = '';
+  sel.append(new Option('All studios', ''));
+  studioOptions(city).forEach(o => sel.append(new Option(o.label, o.value)));
+  // drop a studio selection that doesn't belong to the new city
+  if (cur && !studioOptions(city).some(o => o.value === cur)) { state.filters.studio = ''; sel.value = ''; }
+  else sel.value = cur || '';
 }
 
 function qs() {
@@ -186,6 +221,30 @@ function sortableTable(columns, rows, fmts = {}) {
   return t;
 }
 
+// ---------- animation helpers ----------
+function enableTilt(scope) {
+  if (document.body.classList.contains('no-motion')) return;
+  $$('.tilt', scope).forEach(card => {
+    card.addEventListener('pointermove', e => {
+      const r = card.getBoundingClientRect();
+      const px = (e.clientX - r.left) / r.width - 0.5, py = (e.clientY - r.top) / r.height - 0.5;
+      card.style.transform = `perspective(800px) rotateX(${(-py * 5).toFixed(2)}deg) rotateY(${(px * 6).toFixed(2)}deg) translateY(-3px)`;
+      card.style.boxShadow = `${(-px * 16).toFixed(0)}px ${(18 + py * 8).toFixed(0)}px 40px rgba(0,0,0,.35)`;
+    });
+    card.addEventListener('pointerleave', () => { card.style.transform = ''; card.style.boxShadow = ''; });
+  });
+}
+function countUp(node, target, fmt) {
+  if (document.body.classList.contains('no-motion') || !isFinite(target)) { node.textContent = fmt(target); return; }
+  const dur = 750, t0 = performance.now();
+  const tick = (t) => {
+    const p = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - p, 3);
+    node.textContent = fmt(target * e);
+    if (p < 1) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
 // ---------- pages ----------
 const PAGES = {};
 
@@ -194,22 +253,26 @@ PAGES.overview = async (c) => {
   let d; try { d = await api('/api/overview' + qs()); } catch { c.innerHTML = '<div class="empty">Failed to load.</div>'; return; }
   c.innerHTML = '';
   const k = d.kpis.current, del = d.kpis.delta || {};
+  const xfmt = x => (x == null ? '–' : (+x).toFixed(2)) + '×';
+  const pfmt = x => (x == null ? '–' : (+x).toFixed(2)) + '%';
   const tiles = [
-    ['Revenue', rp(k.revenue), del.revenue, k.revenue],
-    ['New Members', fmtInt(k.members), del.members, k.members],
-    ['Leads', fmtInt(k.leads), del.leads, k.leads],
-    ['Blended CAC', rp(k.cac), del.cac == null ? null : -del.cac, k.cac],
-    ['ROAS', (k.roas ?? '–') + '×', del.roas, k.roas],
-    ['Conv. Rate', pct(k.cr_overall), del.cr_overall, k.cr_overall],
+    ['Revenue', k.revenue, del.revenue, rp],
+    ['New Members', k.members, del.members, v => fmtInt(Math.round(v))],
+    ['Leads', k.leads, del.leads, v => fmtInt(Math.round(v))],
+    ['Blended CAC', k.cac, del.cac == null ? null : -del.cac, rp],
+    ['ROAS', k.roas, del.roas, xfmt],
+    ['Conv. Rate', k.cr_overall, del.cr_overall, pfmt],
   ];
   const kg = el('div', 'grid cols-6');
-  tiles.forEach(([label, val, d, raw], i) => {
-    const t = card(); t.classList.add('kpi'); t.dataset.tour = i === 0 ? 'kpi' : '';
-    t.innerHTML = `<div class="kpi-label">${label}</div><div class="kpi-value tnum">${val}</div>
+  tiles.forEach(([label, raw, d, fmt], i) => {
+    const t = card(); t.classList.add('kpi', 'tilt', 'reveal'); t.dataset.tour = i === 0 ? 'kpi' : '';
+    t.innerHTML = `<div class="kpi-label">${label}</div><div class="kpi-value tnum count-up">${fmt(raw)}</div>
       <div class="kpi-foot">${deltaBadge(d)}<span style="color:var(--text-faint);font-size:11px">vs prev mo</span></div>`;
     kg.append(t);
+    if (raw != null) countUp(t.querySelector('.kpi-value'), raw, fmt);
   });
   c.append(kg);
+  enableTilt(kg);
 
   const row = el('div', 'grid cols-2'); row.style.marginTop = 'var(--s4)';
   const trend = chartCard('Revenue vs Ad Spend', d.kpis.last_month ? 'monthly' : '');
@@ -318,15 +381,49 @@ PAGES.channels = async (c) => {
     { key: 'cac', label: 'CAC' }, { key: 'roas', label: 'ROAS' }, { key: 'revenue', label: 'Revenue' },
   ], d.league, {
     group: x => `<span class="pill ${x}">${x.replace('_', ' ')}</span>`,
-    leads: fmtInt, members: fmtInt, spend: rp, cpl: rp, cac: rp, revenue: rp,
-    roas: x => x == null ? '–' : `<strong>${x}×</strong>`,
+    leads: fmtInt, members: fmtInt, revenue: rp,
+    spend: (x, r) => r.spend > 0 ? rp(x) : organicTag(),
+    cpl: (x, r) => r.spend > 0 ? rp(x) : organicTag(),
+    cac: (x, r) => r.spend > 0 ? rp(x) : organicTag(),
+    roas: (x, r) => r.spend > 0 && x != null ? `<strong>${x}×</strong>` : organicTag(),
   }));
   c.append(top);
+
+  const flowCard = chartCard('Acquisition Flow', 'leads → channel group → outcome', 'tall');
+  flowCard.card.style.marginTop = 'var(--s4)';
+  c.append(flowCard.card);
 
   const row = el('div', 'grid cols-2'); row.style.marginTop = 'var(--s4)';
   const scatter = chartCard('Spend → Revenue Efficiency', 'bubble = members');
   const mix = chartCard('Channel Mix Over Time', 'lead share by group');
   row.append(scatter.card, mix.card); c.append(row);
+
+  // Sankey: leads → channel group → converted / not
+  const groups = [...new Set(d.league.map(x => x.group))];
+  const nodes = [{ name: 'All Leads' }, ...groups.map(g => ({ name: g.replace('_', ' ') })),
+    { name: 'Became Member' }, { name: 'Did Not Convert' }];
+  const links = [];
+  groups.forEach(g => {
+    const rows = d.league.filter(x => x.group === g);
+    const leads = rows.reduce((a, b) => a + (b.leads || 0), 0);
+    const members = rows.reduce((a, b) => a + (b.members || 0), 0);
+    const gname = g.replace('_', ' ');
+    links.push({ source: 'All Leads', target: gname, value: leads });
+    links.push({ source: gname, target: 'Became Member', value: members });
+    links.push({ source: gname, target: 'Did Not Convert', value: Math.max(0, leads - members) });
+  });
+  chart(flowCard.node, {
+    tooltip: { trigger: 'item', triggerOn: 'mousemove' },
+    series: [{ type: 'sankey', emphasis: { focus: 'adjacency' }, nodeGap: 14,
+      data: nodes, links, lineStyle: { color: 'gradient', opacity: .45, curveness: .5 },
+      label: { color: v('--text'), fontSize: 11 },
+      itemStyle: { borderWidth: 0 },
+      levels: [
+        { depth: 0, itemStyle: { color: v('--accent') } },
+        { depth: 1, itemStyle: { color: v('--c5') } },
+        { depth: 2, itemStyle: { color: v('--good') } },
+      ] }],
+  });
 
   if (d.scd2 && d.scd2.length) {
     const scd = card('Channel Mapping History (SCD2)', 'data-engineering: every remap kept');
@@ -348,13 +445,13 @@ PAGES.channels = async (c) => {
       data: d.league.filter(c => c.spend > 0).map(c => [c.spend, c.revenue, c.members, c.channel]),
       itemStyle: { opacity: .8 } }],
   });
-  const groups = [...new Set(d.mix.map(r => r.channel_group))];
-  const months = [...new Set(d.mix.map(r => r.year_month))].sort();
+  const mixGroups = [...new Set(d.mix.map(r => r.channel_group))];
+  const mixMonths = [...new Set(d.mix.map(r => r.year_month))].sort();
   chart(mix.node, {
-    legend: { top: 4 }, xAxis: { type: 'category', data: months }, yAxis: { type: 'value' },
-    series: groups.map(g => ({ name: g.replace('_', ' '), type: 'line', stack: 'x', areaStyle: { opacity: .5 },
+    legend: { top: 4 }, xAxis: { type: 'category', data: mixMonths }, yAxis: { type: 'value' },
+    series: mixGroups.map(g => ({ name: g.replace('_', ' '), type: 'line', stack: 'x', areaStyle: { opacity: .5 },
       smooth: true, showSymbol: false, lineStyle: { width: 0 },
-      data: months.map(m => { const r = d.mix.find(x => x.channel_group === g && x.year_month === m); return r ? r.leads : 0; }) })),
+      data: mixMonths.map(m => { const r = d.mix.find(x => x.channel_group === g && x.year_month === m); return r ? r.leads : 0; }) })),
   });
 };
 
@@ -473,6 +570,29 @@ PAGES.anomalies = async (c) => {
   c.innerHTML = '';
   const cr = chartCard('Lead → Qualified CR by City', 'rolling z-score scan');
   c.append(cr.card);
+
+  // heatmap: city × month CR — the Crestline collapse shows as a cold column
+  const heat = chartCard('CR Heatmap — City × Month', 'darker = lower conversion', 'short');
+  heat.card.style.marginTop = 'var(--s4)';
+  c.append(heat.card);
+  const cities = [...new Set(d.city_cr.map(r => r.city))];
+  const months = [...new Set(d.city_cr.map(r => r.year_month))].sort();
+  const hdata = [];
+  d.city_cr.forEach(r => { hdata.push([months.indexOf(r.year_month), cities.indexOf(r.city), Math.round(r.cr_lead_qualified_pct || 0)]); });
+  const vals = hdata.map(x => x[2]);
+  chart(heat.node, {
+    grid: { left: 90, right: 20, top: 10, bottom: 50 },
+    tooltip: { position: 'top', formatter: p => `${cities[p.value[1]]} · ${months[p.value[0]]}<br><b>${p.value[2]}%</b> lead→qualified` },
+    xAxis: { type: 'category', data: months, splitArea: { show: true } },
+    yAxis: { type: 'category', data: cities, splitArea: { show: true } },
+    visualMap: { min: Math.min(...vals), max: Math.max(...vals), calculable: true, orient: 'horizontal',
+      left: 'center', bottom: 0, itemWidth: 12, itemHeight: 120, textStyle: { color: v('--text-faint') },
+      inRange: { color: ['#3b1d2a', '#7a3b2e', '#c2762e', '#34d399'] } },
+    series: [{ type: 'heatmap', data: hdata, label: { show: true, color: '#fff', fontSize: 10, formatter: p => p.value[2] },
+      itemStyle: { borderColor: v('--surface-1'), borderWidth: 2, borderRadius: 4 },
+      emphasis: { itemStyle: { shadowBlur: 10, shadowColor: 'rgba(0,0,0,.5)' } } }],
+  });
+
   const list = card('Detected Anomalies', `${d.anomalies.length} findings · |z| ≥ 2`); list.style.marginTop = 'var(--s4)';
   if (!d.anomalies.length) list.append(el('div', 'empty', 'No significant anomalies.'));
   else d.anomalies.forEach(a => {
@@ -511,8 +631,8 @@ PAGES.quality = async (c) => {
     d.freshness, { rows: fmtInt }));
   row.append(tb, fr); c.append(row);
 
-  const lin = card('Model Lineage', `${d.lineage.nodes.length} nodes · staging → marts`); lin.style.marginTop = 'var(--s4)'; lin.dataset.tour = 'lineage';
-  const ln = el('div', 'chart tall'); lin.append(ln); c.append(lin);
+  const lin = card('Model Lineage', `${d.lineage.nodes.length} nodes · drag to explore · scroll to zoom`); lin.style.marginTop = 'var(--s4)'; lin.dataset.tour = 'lineage';
+  const ln = el('div'); ln.className = 'chart'; ln.style.height = '600px'; lin.append(ln); c.append(lin);
   if (d.lineage.available && d.lineage.nodes.length) renderLineage(ln, d.lineage);
   else lin.append(el('div', 'empty', 'No manifest.json found.'));
 };
@@ -610,6 +730,68 @@ function renderSheets(c, d) {
   c.append(log);
 }
 
+PAGES.connectors = async (c) => {
+  c.innerHTML = '';
+  // hero
+  const hero = card(); hero.classList.add('hero-card');
+  hero.innerHTML = `<div class="hero-mesh"></div>
+    <div style="font-size:var(--fs-xl);font-weight:700;letter-spacing:-.02em">Connect data from anywhere</div>
+    <div style="color:var(--text-dim);margin-top:6px;max-width:680px;line-height:1.6">
+      The hub speaks to databases, cloud warehouses, data lakes, spreadsheets, and REST APIs through one
+      governed semantic layer. The <b>AI Analyst queries across every connected source</b> — so a single
+      question can join product data, billing, and a spreadsheet without you writing the SQL.</div>`;
+  c.append(hero);
+
+  let live = { warehouse: '—', sheets: '—' };
+  try { const q = await api('/api/quality'); live.warehouse = (q.freshness || []).reduce((a, b) => a + (b.rows || 0), 0); } catch {}
+  try { const s = await api('/api/sheets'); if (s.available) live.sheets = s.sheets.length; } catch {}
+
+  const CONNECTORS = [
+    { name: 'DuckDB / Parquet', kind: 'Analytical warehouse', logo: 'DB', c: '#fbbf24', status: 'connected', desc: `Active warehouse powering every page. ${fmtInt(live.warehouse)} rows across marts.`, foot: 'live · read-only' },
+    { name: 'Google Sheets', kind: 'Spreadsheet', logo: 'GS', c: '#34d399', status: 'connected', desc: `Governed sync with drift quarantine. ${live.sheets} studio sheets tracked.`, foot: 'live · see Sheet Sync' },
+    { name: 'PostgreSQL', kind: 'OLTP database', logo: 'PG', c: '#38bdf8', status: 'available', desc: 'Production app database. Reads via read replica with row-level scoping.', foot: 'connector ready' },
+    { name: 'BigQuery', kind: 'Cloud warehouse', logo: 'BQ', c: '#6d7dff', status: 'available', desc: 'Same dbt models run here; partition + cluster aware, cost-guarded.', foot: 'connector ready' },
+    { name: 'Snowflake', kind: 'Cloud warehouse', logo: 'SF', c: '#38bdf8', status: 'available', desc: 'Warehouse-of-record option; the semantic layer compiles to Snowflake SQL.', foot: 'connector ready' },
+    { name: 'Amazon S3 / Data Lake', kind: 'Object storage', logo: 'S3', c: '#a78bfa', status: 'available', desc: 'Raw event lake (JSON/Parquet). Queried directly via DuckDB httpfs.', foot: 'connector ready' },
+    { name: 'Redshift', kind: 'Cloud warehouse', logo: 'RS', c: '#f472b6', status: 'available', desc: 'Legacy warehouse bridge for historical marts.', foot: 'connector ready' },
+    { name: 'MySQL', kind: 'OLTP database', logo: 'MY', c: '#fbbf24', status: 'available', desc: 'Secondary operational store; CDC or batch extract.', foot: 'connector ready' },
+    { name: 'Excel / CSV upload', kind: 'Flat files', logo: 'XL', c: '#34d399', status: 'available', desc: 'Drag-drop ad-hoc files; validated against a contract before load.', foot: 'connector ready' },
+    { name: 'REST / Webhook API', kind: 'API source', logo: 'API', c: '#6d7dff', status: 'available', desc: 'Pull from any JSON API on a schedule, or receive webhooks.', foot: 'connector ready' },
+    { name: 'Stripe', kind: 'Billing / SaaS', logo: 'ST', c: '#a78bfa', status: 'beta', desc: 'Subscriptions, invoices & MRR — joined to product data by customer.', foot: 'beta' },
+    { name: 'Kafka / Streams', kind: 'Event stream', logo: 'KF', c: '#fb7185', status: 'beta', desc: 'Real-time event ingestion into the lake for near-live metrics.', foot: 'beta' },
+  ];
+
+  const kpis = el('div', 'grid cols-4'); kpis.style.marginTop = 'var(--s4)';
+  const connected = CONNECTORS.filter(x => x.status === 'connected').length;
+  [['Sources Connected', connected, 'live & querying'],
+   ['Connectors Available', CONNECTORS.length, 'DB · warehouse · lake · API'],
+   ['Unified Query Layer', 'dbt', 'one semantic model'],
+   ['AI Reach', 'All', 'analyst spans every source']]
+    .forEach(([l, val, sub]) => { const k = card(); k.classList.add('kpi'); k.innerHTML = `<div class="kpi-label">${l}</div><div class="kpi-value tnum" style="font-size:22px">${val}</div><div style="color:var(--text-faint);font-size:11px">${sub}</div>`; kpis.append(k); });
+  c.append(kpis);
+
+  const grid = el('div', 'grid cols-3'); grid.style.marginTop = 'var(--s4)';
+  CONNECTORS.forEach(cn => {
+    const card_ = card(); card_.classList.add('conn', 'tilt');
+    const statusLabel = cn.status === 'connected' ? '<span class="live-dot"></span> Connected' : (cn.status === 'beta' ? 'Beta' : 'Available');
+    card_.innerHTML = `
+      <div class="conn-head">
+        <div class="conn-logo" style="color:${cn.c}">${cn.logo}</div>
+        <div><div class="conn-name">${cn.name}</div><div class="conn-kind">${cn.kind}</div></div>
+      </div>
+      <div class="conn-desc">${cn.desc}</div>
+      <div class="conn-foot"><span class="conn-status ${cn.status}">${statusLabel}</span><span>${cn.foot}</span></div>`;
+    card_.onclick = () => {
+      if (cn.status === 'connected' && cn.name.includes('Sheets')) go('sheets');
+      else if (cn.status === 'connected') go('quality');
+      else toast(`${cn.name} connector — configure with a connection string in deployment.`);
+    };
+    grid.append(card_);
+  });
+  c.append(grid);
+  enableTilt(grid);
+};
+
 // ---------- filters / export ----------
 function applyFilter(f) {
   state.filters = { ...state.filters };
@@ -633,11 +815,59 @@ function wireChrome() {
     else $('#app').classList.toggle('collapsed');
   };
   $('#cmdkOpen').onclick = openCmdk;
-  $('#scrim').onclick = closeCmdk;
+  $('#scrim').onclick = () => { closeCmdk(); closeModal(); };
+  $('#themeToggle').onclick = () => applyTheme(document.documentElement.dataset.theme === 'light' ? 'dark' : 'light');
   document.addEventListener('keydown', e => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmdk(); }
-    if (e.key === 'Escape') { closeCmdk(); $('#chatPanel').classList.remove('open'); }
+    if (e.key === 'Escape') { closeCmdk(); closeModal(); $('#chatPanel').classList.remove('open'); }
   });
+}
+
+// ---------- AI settings modal ----------
+const PROVIDER_HINT = {
+  deepseek: 'DeepSeek — OpenAI-compatible. Default model: deepseek-chat',
+  anthropic: 'Claude (Anthropic). Default model: claude-opus-4-8 · also claude-haiku-4-5, claude-sonnet-4-6',
+  openai: 'Any OpenAI-compatible endpoint (OpenAI, OpenRouter, Groq, local Ollama). Default: gpt-4o-mini',
+};
+let aiProvider = 'deepseek';
+function initSettings() {
+  $('#aiSettings').onclick = openModal;
+  $('#aiModalClose').onclick = closeModal;
+  $$('#aiProvider button').forEach(b => b.onclick = () => {
+    aiProvider = b.dataset.prov;
+    $$('#aiProvider button').forEach(x => x.classList.toggle('on', x === b));
+    $('#aiProviderHint').textContent = PROVIDER_HINT[aiProvider];
+  });
+  $('#aiSave').onclick = saveSettings;
+  $('#aiDisconnect').onclick = async () => {
+    await fetch('/api/settings/llm/clear', { method: 'POST' });
+    reflectLLM({ enabled: false }); paintAiStatus(); toast('Switched to built-in engine');
+  };
+}
+function openModal() { $('#scrim').classList.add('open'); $('#aiModal').classList.add('open'); paintAiStatus(); }
+function closeModal() { $('#scrim').classList.remove('open'); $('#aiModal').classList.remove('open'); }
+function paintAiStatus() {
+  const l = $('#aiStatusLine'), t = $('#aiStatusText');
+  if (state.llm && state.llm.enabled) {
+    l.className = 'status-line ok'; t.textContent = `Connected: ${state.llm.provider} · ${state.llm.model}`;
+  } else {
+    l.className = 'status-line off'; t.textContent = 'Using built-in deterministic engine (no key needed)';
+  }
+}
+async function saveSettings() {
+  const key = $('#aiKey').value.trim();
+  if (!key) { toast('Enter an API key first'); return; }
+  const btn = $('#aiSave'); btn.disabled = true; btn.innerHTML = 'Testing…';
+  try {
+    const res = await fetch('/api/settings/llm', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: aiProvider, api_key: key, model: $('#aiModel').value.trim() || null, test: true }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) { $('#aiStatusLine').className = 'status-line err'; $('#aiStatusText').textContent = data.error || 'Connection failed'; }
+    else { reflectLLM(data); paintAiStatus(); toast(`Connected to ${data.provider}`); $('#aiKey').value = ''; }
+  } catch { toast('Connection failed'); }
+  btn.disabled = false; btn.innerHTML = '<svg><use href="#i-check"/></svg> Test & connect';
 }
 
 // ---------- chat ----------

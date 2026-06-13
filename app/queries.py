@@ -29,11 +29,15 @@ with f as (
 
 
 def _where(filters: dict | None) -> tuple[str, list[Any]]:
-    """Build a parameterized WHERE from validated filters."""
+    """Build a parameterized WHERE from validated filters.
+
+    A studio is more specific than a city, so when both are set the studio
+    wins (prevents the 'Arden + a Crestline studio = 0 rows' dead end)."""
     filters = filters or {}
     clauses, params = [], []
     dims = dimensions()
-    if filters.get("city") and filters["city"] in dims["cities"]:
+    studio_set = filters.get("studio") in dims["studio_codes"]
+    if filters.get("city") and filters["city"] in dims["cities"] and not studio_set:
         clauses.append("city = ?")
         params.append(filters["city"])
     if filters.get("channel") and filters["channel"] in dims["channels"]:
@@ -92,10 +96,7 @@ def kpis(filters: dict | None = None) -> dict:
         join main_marts.dim_studio s on r.studio_key = s.studio_key
         join main_marts.dim_channel c on r.channel_key = c.channel_key
         {_rev_where(filters)[0]}""", _rev_where(filters)[1]) or {}
-    spend = db.scalar(f"""
-        select sum(spend) from main_marts.fct_ad_spend a
-        join main_marts.dim_channel c on a.channel_key = c.channel_key
-        {_spend_where(filters)[0]}""", _spend_where(filters)[1]) or 0
+    spend = _scope_spend(filters)
     purchased = cur.get("purchased") or 0
     revenue = rev.get("revenue") or 0
     return {
@@ -144,17 +145,23 @@ def trend_monthly(filters: dict | None = None) -> list[dict]:
         join main_marts.dim_channel c on r.channel_key = c.channel_key
         join main_marts.dim_date d on r.sold_date = d.date_day
         {rw} group by 1""", rp)}
-    sw, sp = _spend_where(filters)
-    spend = {r["year_month"]: r["spend"] for r in db.rows(f"""
+    # spend per month, allocated to the scope by that month's lead share
+    chan = {k: v for k, v in (filters or {}).items() if k == "channel"}
+    sw, sp = _spend_where(chan)
+    spend_tot = {r["year_month"]: r["spend"] for r in db.rows(f"""
         select d.year_month, sum(a.spend) spend
         from main_marts.fct_ad_spend a
         join main_marts.dim_channel c on a.channel_key = c.channel_key
         join main_marts.dim_date d on a.date_day = d.date_day
         {sw} group by 1""", sp)}
+    gw, gp = _where(chan)
+    glob = {r["year_month"]: r["leads"] for r in db.rows(f"""{_FUNNEL_BASE}
+        select year_month, sum(leads) leads from f {gw} group by 1""", gp)}
     for r in funnel:
         ym = r["year_month"]
         r["revenue"] = (rev.get(ym) or {}).get("revenue") or 0
-        r["spend"] = round(spend.get(ym) or 0)
+        share = (r["leads"] / glob[ym]) if glob.get(ym) else 0
+        r["spend"] = round((spend_tot.get(ym) or 0) * share)
     return funnel
 
 
@@ -221,14 +228,8 @@ def channel_league(filters: dict | None = None) -> list[dict]:
         select channel_name, channel_group, sum(leads) leads,
                sum(purchased) members
         from f {w} group by 1,2""", p)}
-    sw, sp = _spend_where(filters)
-    spend = {r["channel_name"]: r for r in db.rows(f"""
-        select c.channel_name, sum(a.spend) spend, sum(a.clicks) clicks,
-               sum(a.impressions) impressions
-        from main_marts.fct_ad_spend a
-        join main_marts.dim_channel c on a.channel_key = c.channel_key
-        join main_marts.dim_date d on a.date_day = d.date_day
-        {sw} group by 1""", sp)}
+    alloc = _alloc_spend_by_channel(filters)
+    spend = {ch: {"spend": v} for ch, v in alloc.items()}
     rw, rp = _rev_where(filters)
     rev = {r["channel_name"]: r["revenue"] for r in db.rows(f"""
         select c.channel_name, sum(r.amount) revenue
@@ -363,5 +364,38 @@ def _spend_where(filters: dict | None):
     if filters.get("month_to"):
         clauses.append("strftime(a.date_day,'%Y-%m') <= ?")
         params.append(filters["month_to"])
-    # city/studio not applicable to channel-level spend (documented in metric defs)
+    # city/studio not applicable to channel-level spend (allocated by lead share)
     return ((" where " + " and ".join(clauses)) if clauses else ""), params
+
+
+def _alloc_spend_by_channel(filters: dict | None) -> dict[str, float]:
+    """Ad platforms report spend per channel, not per studio/city. To make
+    CAC/ROAS meaningful under a city/studio filter we allocate each channel's
+    spend by that scope's share of the channel's leads (in the month window).
+    Channel + month filters apply directly; city/studio drive the allocation.
+    """
+    f = filters or {}
+    month = {k: v for k, v in f.items() if k in ("month_from", "month_to")}
+    chan = {k: v for k, v in f.items() if k == "channel"}
+    sw, sp = _spend_where({**month, **chan})
+    spend = {r["channel_name"]: r["spend"] for r in db.rows(f"""
+        select c.channel_name, sum(a.spend) spend
+        from main_marts.fct_ad_spend a
+        join main_marts.dim_channel c on a.channel_key = c.channel_key
+        join main_marts.dim_date d on a.date_day = d.date_day
+        {sw} group by 1""", sp)}
+    w, p = _where(f)
+    scope = {r["channel_name"]: r["leads"] for r in db.rows(f"""{_FUNNEL_BASE}
+        select channel_name, sum(leads) leads from f {w} group by 1""", p)}
+    gw, gp = _where({**month, **chan})
+    glob = {r["channel_name"]: r["leads"] for r in db.rows(f"""{_FUNNEL_BASE}
+        select channel_name, sum(leads) leads from f {gw} group by 1""", gp)}
+    out = {}
+    for ch, sp_v in spend.items():
+        g, s = glob.get(ch, 0), scope.get(ch, 0)
+        out[ch] = round(sp_v * (s / g)) if g else 0
+    return out
+
+
+def _scope_spend(filters: dict | None) -> float:
+    return float(sum(_alloc_spend_by_channel(filters).values()))
