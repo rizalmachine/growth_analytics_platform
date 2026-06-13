@@ -63,6 +63,8 @@ const NAV = [
   { id: 'revenue', label: 'Revenue & Targets', icon: 'i-revenue', sub: 'Plan mix & attainment' },
   { id: 'forecast', label: 'Forecast', icon: 'i-forecast', sub: 'Revenue projection & backtest' },
   { id: 'anomalies', label: 'Anomalies', icon: 'i-anomaly', sub: 'Statistical outlier scanner' },
+  { id: 'geoflows', label: 'Member Origins', icon: 'i-globe', sub: 'Global member flows & reach' },
+  { id: 'agents', label: 'AI Agents', icon: 'i-agents', sub: 'Your AI team workspace', section: 'Workspace' },
   { id: 'connectors', label: 'Data Sources', icon: 'i-database', sub: 'Connect databases, warehouses, files & APIs', section: 'Engineering' },
   { id: 'quality', label: 'Data Quality', icon: 'i-quality', sub: 'dbt tests, freshness & lineage' },
   { id: 'sheets', label: 'Data Sync', icon: 'i-sheet', sub: 'Governed sync across your sources' },
@@ -75,7 +77,7 @@ const CREDS = { try: 'tryon' };
 (function gate() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) document.body.classList.add('no-motion');
   applyTheme(localStorage.getItem('hub-theme') || 'dark');
-  if (sessionStorage.getItem('lumen-auth') === '1') { enterApp(); return; }
+  if (sessionStorage.getItem('lumen-auth') === '1') { $('#login').style.display = 'none'; enterApp(); return; }
   // show login
   $('#login').style.display = 'grid';
   startLoginCanvas();
@@ -906,6 +908,193 @@ PAGES.connectors = async (c) => {
   enableTilt(grid);
 };
 
+// ---------- Member Origins (map + flow lines) ----------
+let _worldReady = false;
+async function ensureWorldMap() {
+  if (_worldReady || (window.echarts && echarts.getMap && echarts.getMap('world'))) { _worldReady = true; return true; }
+  const urls = ['https://cdn.jsdelivr.net/npm/echarts@4.9.0/map/json/world.json',
+                'https://fastly.jsdelivr.net/npm/echarts@4.9.0/map/json/world.json'];
+  for (const u of urls) {
+    try { const r = await fetch(u); if (!r.ok) continue; echarts.registerMap('world', await r.json()); _worldReady = true; return true; }
+    catch (e) { /* try next */ }
+  }
+  return false;
+}
+
+PAGES.geoflows = async (c) => {
+  c.innerHTML = '';
+  let d; try { d = await api('/api/geo'); } catch { d = null; }
+  if (!d || !d.available) { c.append(card('Member Origins', '', '<div class="empty">Geo data not found. Run <code>python -m data_gen.geo_flows</code>.</div>')); return; }
+
+  const kg = el('div', 'grid cols-4');
+  [['Member Reach', fmtInt(d.totals.members), 'across origin cities'],
+   ['Origin Cities', d.totals.origins, 'worldwide'],
+   ['Hub Cities', d.hubs.length, 'Arden · Brightwater · Crestline'],
+   ['Flows Mapped', d.flows.length, 'origin → hub']]
+    .forEach(([l, val, sub], i) => { const t = card(); t.classList.add('kpi', 'reveal'); t.innerHTML = `<div class="kpi-label">${l}</div><div class="kpi-value tnum" style="font-size:22px">${val}</div><div style="color:var(--text-faint);font-size:11px">${sub}</div>`; kg.append(t); });
+  c.append(kg);
+
+  const mapCard = card('Global Member Flows', 'drag to pan · scroll to zoom · bubble size = members');
+  mapCard.style.marginTop = 'var(--s4)';
+  const node = el('div'); node.style.height = '600px'; mapCard.append(node); c.append(mapCard);
+
+  const ok = await ensureWorldMap();
+  if (!ok) { mapCard.append(el('div', 'empty', 'Could not load the base map (offline?). Flows need the world map.')); return; }
+
+  const HUBC = { ARD: v('--c4'), BRW: v('--c6'), CRL: v('--c5') };
+  const land = document.documentElement.dataset.theme === 'light' ? '#e9e2cc' : '#0c3a47';
+  const flows = d.flows.map(f => ({ coords: [f.from, f.to], value: f.value, hub: f.hub }));
+  const byHub = {};
+  flows.forEach(f => (byHub[f.hub] = byHub[f.hub] || []).push(f));
+  const origins = d.cities.filter(x => x.kind === 'origin');
+  const hubs = d.cities.filter(x => x.kind === 'hub');
+  const maxM = Math.max(...origins.map(x => x.members));
+
+  const lineSeries = Object.entries(byHub).flatMap(([hub, arr]) => ([
+    { type: 'lines', coordinateSystem: 'geo', zlevel: 1, effect: { show: true, period: 5, trailLength: 0.5, symbol: 'circle', symbolSize: 2.4, color: HUBC[hub] },
+      lineStyle: { color: HUBC[hub], width: 0, curveness: 0.32, opacity: 0.6 }, data: arr },
+    { type: 'lines', coordinateSystem: 'geo', zlevel: 0,
+      lineStyle: { color: HUBC[hub], width: 0.6, opacity: 0.16, curveness: 0.32 }, data: arr },
+  ]));
+
+  chart(node, {
+    backgroundColor: 'transparent',
+    tooltip: { trigger: 'item', backgroundColor: v('--surface-3'), borderColor: v('--border-strong'),
+      textStyle: { color: v('--text') }, formatter: p => p.seriesType === 'lines'
+        ? `${p.data.value.toLocaleString()} members` : `<b>${p.name}</b><br>${(p.value[2] || 0).toLocaleString()} members` },
+    geo: { map: 'world', roam: true, silent: true, zoom: 1.15, center: [20, 25],
+      itemStyle: { areaColor: land, borderColor: v('--border-strong'), borderWidth: 0.6 },
+      emphasis: { disabled: true }, scaleLimit: { min: 0.8, max: 6 } },
+    series: [
+      ...lineSeries,
+      { type: 'scatter', coordinateSystem: 'geo', zlevel: 2,
+        data: origins.map(o => ({ name: o.name, value: [o.lng, o.lat, o.members], hub: o.hub })),
+        symbolSize: v => 4 + Math.sqrt(v[2] / maxM) * 22,
+        itemStyle: { color: p => HUBC[p.data.hub], opacity: 0.85, borderColor: v('--bg'), borderWidth: 0.5 } },
+      { type: 'effectScatter', coordinateSystem: 'geo', zlevel: 3, rippleEffect: { scale: 3, brushType: 'stroke' },
+        data: hubs.map(h => ({ name: h.name, value: [h.lng, h.lat, h.members] })),
+        symbolSize: 16, itemStyle: { color: v('--accent'), shadowBlur: 14, shadowColor: v('--accent') },
+        label: { show: true, formatter: '{b}', position: 'right', color: v('--text'), fontWeight: 600, fontSize: 11 } },
+    ],
+  });
+
+  // hub breakdown
+  const row = el('div', 'grid cols-3'); row.style.marginTop = 'var(--s4)';
+  d.hubs.forEach(h => {
+    const tot = d.hub_totals[h.id];
+    const k = card(); k.classList.add('tilt');
+    k.innerHTML = `<div style="display:flex;align-items:center;gap:10px">
+      <span style="width:12px;height:12px;border-radius:50%;background:${HUBC[h.id]};box-shadow:0 0 10px ${HUBC[h.id]}"></span>
+      <div><div style="font-weight:650">${h.name}</div><div style="font-size:11px;color:var(--text-faint)">${h.region}</div></div>
+      <div style="margin-left:auto;text-align:right"><div class="tnum" style="font-size:18px;font-weight:700">${fmtInt(tot)}</div><div style="font-size:11px;color:var(--text-faint)">members</div></div></div>`;
+    row.append(k);
+  });
+  c.append(row);
+  enableTilt(row);
+};
+
+// ---------- AI Agents hub ----------
+const STATUS_COLOR = { active: 'var(--good)', busy: 'var(--warn)', idle: 'var(--text-faint)' };
+PAGES.agents = async (c) => {
+  c.innerHTML = '';
+  let d; try { d = await api('/api/agents'); } catch { c.append(card('AI Agents', '', '<div class="empty">Failed to load.</div>')); return; }
+  const s = d.summary;
+
+  const hero = card(); hero.classList.add('hero-card');
+  hero.innerHTML = `<div class="hero-mesh"></div>
+    <div style="font-size:var(--fs-xl);font-weight:750;letter-spacing:-.02em">Your AI team</div>
+    <div style="color:var(--text-dim);margin-top:6px;max-width:640px;line-height:1.6">A workspace of specialized agents that plan, build, analyze and ship. Assign them to projects, chat, and let them collaborate. Each answer is grounded in your real data.</div>`;
+  c.append(hero);
+
+  const kg = el('div', 'grid cols-4'); kg.style.marginTop = 'var(--s4)';
+  [['Agents', s.total, 'specialized roles'], ['Active now', s.active, 'working'],
+   ['Avg workload', s.avg_workload + '%', 'across the team'], ['Deliverables', s.deliverables, 'produced']]
+    .forEach(([l, val, sub]) => { const t = card(); t.classList.add('kpi', 'reveal'); t.innerHTML = `<div class="kpi-label">${l}</div><div class="kpi-value tnum" style="font-size:22px">${val}</div><div style="color:var(--text-faint);font-size:11px">${sub}</div>`; kg.append(t); });
+  c.append(kg);
+
+  // category filter
+  const cats = ['All', ...d.categories];
+  let activeCat = 'All';
+  const chips = el('div'); chips.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:var(--s4)';
+  const grid = el('div', 'grid cols-3'); grid.style.marginTop = 'var(--s4)';
+  const draw = () => {
+    grid.innerHTML = '';
+    d.agents.filter(a => activeCat === 'All' || a.cat === activeCat).forEach(a => grid.append(agentCard(a)));
+    enableTilt(grid);
+  };
+  cats.forEach(cat => {
+    const ch = el('div', 'chip', cat); if (cat === 'All') ch.style.borderColor = 'var(--accent)';
+    ch.onclick = () => { activeCat = cat; $$('.chip', chips).forEach(x => x.style.borderColor = 'var(--border)'); ch.style.borderColor = 'var(--accent)'; draw(); };
+    chips.append(ch);
+  });
+  c.append(chips, grid);
+  draw();
+};
+
+function agentCard(a) {
+  const k = card(); k.classList.add('agent-card', 'tilt');
+  k.innerHTML = `
+    <div class="agent-top">
+      <div class="agent-avatar">${a.init}<span class="agent-dot" style="background:${STATUS_COLOR[a.status]}"></span></div>
+      <div style="flex:1;min-width:0">
+        <div class="agent-role">${a.role}</div>
+        <div class="agent-exp">${a.expertise}</div>
+      </div>
+    </div>
+    <div class="agent-skills">${a.skills.slice(0, 4).map(s => `<span class="skill">${s}</span>`).join('')}</div>
+    <div class="agent-load"><div class="agent-load-label"><span>Workload</span><span>${a.workload}%</span></div>
+      <div class="agent-load-bar"><div style="width:${a.workload}%;background:${a.workload > 80 ? 'var(--bad)' : a.workload > 60 ? 'var(--warn)' : 'var(--good)'}"></div></div></div>
+    <div class="agent-metrics">
+      <div><b>${a.tasks}</b><span>tasks</span></div><div><b>${a.deliverables}</b><span>deliverables</span></div><div><b>${a.rating}</b><span>rating</span></div>
+    </div>
+    <div class="agent-actions">
+      <button class="btn primary" data-chat="${a.id}"><svg><use href="#i-ai"/></svg>Chat</button>
+      <button class="btn" data-detail="${a.id}">Details</button>
+    </div>`;
+  k.querySelector('[data-chat]').onclick = (e) => { e.stopPropagation(); startAgentChat(a); };
+  k.querySelector('[data-detail]').onclick = (e) => { e.stopPropagation(); openAgentDetail(a); };
+  k.onclick = () => openAgentDetail(a);
+  return k;
+}
+
+function openAgentDetail(a) {
+  $('#scrim').classList.add('open');
+  const m = $('#agentModal'); m.classList.add('open');
+  m.innerHTML = `
+    <div class="modal-head">
+      <div class="agent-avatar" style="width:44px;height:44px;font-size:16px">${a.init}<span class="agent-dot" style="background:${STATUS_COLOR[a.status]}"></span></div>
+      <div><div style="font-weight:700;font-size:16px">${a.role}</div><div class="page-sub">${a.cat} · ${a.status}</div></div>
+      <button class="icon-btn" id="agentClose" aria-label="Close"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div style="color:var(--text-dim);line-height:1.6">${a.expertise[0].toUpperCase() + a.expertise.slice(1)}.</div>
+      <div class="field"><label>Capabilities</label><div class="agent-skills">${a.skills.map(s => `<span class="skill">${s}</span>`).join('')}</div></div>
+      <div class="grid cols-3" style="gap:10px">
+        ${[['Workload', a.workload + '%'], ['Open tasks', a.tasks], ['Rating', a.rating]].map(([l, val]) => `<div class="card" style="padding:12px"><div class="kpi-value tnum" style="font-size:20px">${val}</div><div style="font-size:11px;color:var(--text-faint)">${l}</div></div>`).join('')}
+      </div>
+      <div class="field"><label>Actions</label>
+        <div class="agent-action-grid">
+          ${['Chat', 'Assign Task', 'Invite to Project', 'Create Deliverable', 'Review Work', 'Collaborate'].map(x => `<button class="btn" data-act="${x}">${x}</button>`).join('')}
+        </div>
+      </div>
+    </div>`;
+  $('#agentClose').onclick = closeAgentModal;
+  $$('[data-act]', m).forEach(b => b.onclick = () => {
+    if (b.dataset.act === 'Chat') { closeAgentModal(); startAgentChat(a); }
+    else { toast(`${b.dataset.act} → ${a.role}. (Demo action)`); }
+  });
+}
+function closeAgentModal() { $('#scrim').classList.remove('open'); $('#agentModal').classList.remove('open'); }
+
+function startAgentChat(a) {
+  state.activeAgent = a.id;
+  $('#chatPanel').classList.add('open'); $('#fab').style.display = 'none';
+  closeAgentModal();
+  $('#chatMode').textContent = `${a.role} · ${state.llm && state.llm.enabled ? state.llm.model : 'built-in engine'}`;
+  botSay({ text: `Hi, I'm your **${a.role}**. I focus on ${a.expertise}. Ask me anything; I'll ground answers in your real data.`,
+    followups: ['Revenue by channel for Q3', 'Which studios miss target?', 'Forecast next month revenue'] });
+}
+
 // ---------- filters / export ----------
 function applyFilter(f) {
   state.filters = { ...state.filters };
@@ -986,7 +1175,7 @@ async function saveSettings() {
 
 // ---------- chat ----------
 function initChat() {
-  $('#fab').onclick = () => { $('#chatPanel').classList.add('open'); $('#chatText').focus(); $('#fab').style.display = 'none'; };
+  $('#fab').onclick = () => { state.activeAgent = null; $('#chatMode').textContent = state.llm && state.llm.enabled ? `${state.llm.provider} · ${state.llm.model}` : 'built-in engine (no key)'; $('#chatPanel').classList.add('open'); $('#chatText').focus(); $('#fab').style.display = 'none'; };
   $('#chatClose').onclick = () => { $('#chatPanel').classList.remove('open'); $('#fab').style.display = ''; };
   const ta = $('#chatText');
   ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; });
@@ -1021,7 +1210,7 @@ async function sendChat(q) {
   const typing = addMsg('bot'); typing.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
   try {
     // try streaming endpoint; fall back to JSON
-    const res = await fetch('/api/ask/stream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q }) });
+    const res = await fetch('/api/ask/stream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, agent: state.activeAgent || null }) });
     if (res.status === 429) { typing.closest('.msg').remove(); botSay({ text: '⏳ Rate limit reached · try again in a moment.' }); return; }
     const reader = res.body.getReader(); const dec = new TextDecoder();
     let buf = '', answer = null, narration = '';

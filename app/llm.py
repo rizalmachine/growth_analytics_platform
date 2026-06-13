@@ -94,27 +94,29 @@ def _facts(question: str, answer_obj: dict) -> str:
     }, ensure_ascii=False)
 
 
-def polish_stream(question: str, answer_obj: dict) -> Iterator[str]:
+def polish_stream(question: str, answer_obj: dict, persona: str | None = None) -> Iterator[str]:
     """Yield narration chunks for the configured provider. Falls back to the
-    deterministic text on any error so the chat never breaks."""
+    deterministic text on any error so the chat never breaks. `persona` shapes
+    the voice (the agent) without touching the numbers."""
     cfg = _active()
     if not cfg:
         yield answer_obj.get("text", "")
         return
+    system = SYSTEM if not persona else SYSTEM + f"\n\nAnswer in the voice of {persona}."
     try:
         if cfg["provider"] == "anthropic":
-            yield from _stream_anthropic(cfg, question, answer_obj)
+            yield from _stream_anthropic(cfg, question, answer_obj, system)
         else:
-            yield from _stream_openai(cfg, question, answer_obj)
+            yield from _stream_openai(cfg, question, answer_obj, system)
     except Exception:
         yield answer_obj.get("text", "")
 
 
-def _stream_openai(cfg, question, answer_obj):
+def _stream_openai(cfg, question, answer_obj, system=SYSTEM):
     payload = {
         "model": cfg["model"], "stream": True, "temperature": 0.3,
         "messages": [
-            {"role": "system", "content": SYSTEM},
+            {"role": "system", "content": system},
             {"role": "user", "content": "ANSWER OBJECT:\n" + _facts(question, answer_obj)
              + "\n\nRewrite for the user."},
         ],
@@ -137,11 +139,11 @@ def _stream_openai(cfg, question, answer_obj):
                 continue
 
 
-def _stream_anthropic(cfg, question, answer_obj):
+def _stream_anthropic(cfg, question, answer_obj, system=SYSTEM):
     # Opus 4.x rejects temperature/top_p · omit them.
     payload = {
         "model": cfg["model"], "max_tokens": 1024, "stream": True,
-        "system": SYSTEM,
+        "system": system,
         "messages": [{"role": "user", "content":
                       "ANSWER OBJECT:\n" + _facts(question, answer_obj)
                       + "\n\nRewrite for the user."}],

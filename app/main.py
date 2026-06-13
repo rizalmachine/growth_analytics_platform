@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import analyst, insights, llm, queries, quality
+from . import agents, analyst, insights, llm, queries, quality
 from .config import settings
 from .llm import polish_stream
 from .rate_limit import limiter
@@ -149,6 +149,20 @@ def data_quality():
             "lineage": quality.lineage_graph()}
 
 
+@app.get("/api/geo")
+def geo():
+    import json
+    p = WEB.parent / "data" / "geo" / "flows.json"
+    if not p.exists():
+        return {"available": False}
+    return {"available": True, **json.loads(p.read_text(encoding="utf-8"))}
+
+
+@app.get("/api/agents")
+def agents_roster():
+    return agents.roster()
+
+
 @app.get("/api/sheets")
 def sheets_status():
     try:
@@ -194,6 +208,7 @@ async def ask_stream(request: Request):
         return JSONResponse({"error": "rate_limited", **info}, status_code=429)
     body = await request.json()
     q = (body.get("question") or "").strip()
+    persona = agents.persona(body.get("agent")) if body.get("agent") else None
     ans = analyst.answer(q)
 
     def gen():
@@ -201,7 +216,7 @@ async def ask_stream(request: Request):
         yield f"event: answer\ndata: {json.dumps(ans, default=str)}\n\n"
         # 2) narrate (real LLM if configured, else the deterministic text)
         if llm.enabled():
-            for chunk in polish_stream(q, ans):
+            for chunk in polish_stream(q, ans, persona):
                 yield f"event: token\ndata: {json.dumps({'t': chunk})}\n\n"
         else:
             yield f"event: token\ndata: {json.dumps({'t': ans['text']})}\n\n"
