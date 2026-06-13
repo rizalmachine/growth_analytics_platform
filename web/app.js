@@ -1,0 +1,783 @@
+/* Growth Command Hub — SPA controller (vanilla JS, no build step).
+   Sections: utils · ECharts theme · state/API · pages · chat · cmdk · tour. */
+'use strict';
+
+// ---------- utils ----------
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const fmtInt = n => n == null ? '–' : Math.round(n).toLocaleString('id-ID');
+const rp = n => {
+  if (n == null) return '–';
+  const a = Math.abs(n);
+  if (a >= 1e9) return 'Rp ' + (n / 1e9).toFixed(2) + ' M';
+  if (a >= 1e6) return 'Rp ' + (n / 1e6).toFixed(1) + ' jt';
+  if (a >= 1e3) return 'Rp ' + (n / 1e3).toFixed(0) + ' rb';
+  return 'Rp ' + fmtInt(n);
+};
+const pct = n => n == null ? '–' : n + '%';
+const api = async (path) => { const r = await fetch(path); if (!r.ok) throw new Error(r.status); return r.json(); };
+const mdInline = s => (s || '').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`(.+?)`/g, '<code>$1</code>').replace(/\n/g, '<br>');
+const toast = (m) => { const t = el('div', 'toast', m); $('#toasts').append(t); setTimeout(() => { t.style.opacity = '0'; setTimeout(() => t.remove(), 250); }, 2600); };
+
+// ---------- ECharts theme ----------
+const CSS = getComputedStyle(document.documentElement);
+const v = n => CSS.getPropertyValue(n).trim();
+const SERIES = ['--c1', '--c2', '--c3', '--c4', '--c5', '--c6', '--c7'].map(v);
+const charts = new Map();
+function chart(node, option, key) {
+  if (!node) return;
+  const inst = echarts.init(node, null, { renderer: 'canvas' });
+  const base = {
+    color: SERIES, textStyle: { fontFamily: v('--font'), color: v('--text-dim') },
+    grid: { left: 48, right: 20, top: 38, bottom: 34, containLabel: true },
+    tooltip: { backgroundColor: v('--surface-3'), borderColor: v('--border-strong'),
+      textStyle: { color: v('--text') }, axisPointer: { lineStyle: { color: v('--border-strong') } } },
+    legend: { textStyle: { color: v('--text-dim') }, icon: 'roundRect', itemWidth: 10, itemHeight: 10 },
+    xAxis: { axisLine: { lineStyle: { color: v('--border') } }, axisLabel: { color: v('--text-faint') },
+      splitLine: { show: false }, axisTick: { show: false } },
+    yAxis: { axisLine: { show: false }, axisLabel: { color: v('--text-faint') },
+      splitLine: { lineStyle: { color: 'rgba(35,40,56,.6)' } }, axisTick: { show: false } },
+  };
+  inst.setOption(deepMerge(base, option));
+  if (key) charts.set(key, inst);
+  return inst;
+}
+function deepMerge(a, b) {
+  const out = Array.isArray(a) ? [...a] : { ...a };
+  for (const k in b) {
+    if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k]) && typeof out[k] === 'object') out[k] = deepMerge(out[k], b[k]);
+    else out[k] = b[k];
+  }
+  return out;
+}
+window.addEventListener('resize', () => charts.forEach(c => c.resize()));
+
+// ---------- state ----------
+const NAV = [
+  { id: 'overview', label: 'Overview', icon: 'i-overview', sub: 'Executive growth scorecard', section: 'Analytics' },
+  { id: 'funnel', label: 'Funnel Explorer', icon: 'i-funnel', sub: 'Stage conversion & cohort lag' },
+  { id: 'channels', label: 'Channels & Spend', icon: 'i-channel', sub: 'CAC · ROAS · channel mix' },
+  { id: 'studios', label: 'Studios', icon: 'i-studio', sub: 'Per-location performance' },
+  { id: 'revenue', label: 'Revenue & Targets', icon: 'i-revenue', sub: 'Plan mix & attainment' },
+  { id: 'forecast', label: 'Forecast', icon: 'i-forecast', sub: 'Revenue projection & backtest', section: 'Data Science' },
+  { id: 'anomalies', label: 'Anomalies', icon: 'i-anomaly', sub: 'Statistical outlier scanner' },
+  { id: 'quality', label: 'Data Quality', icon: 'i-quality', sub: 'dbt tests, freshness & lineage', section: 'Engineering' },
+  { id: 'sheets', label: 'Sheet Sync', icon: 'i-sheet', sub: 'Governed spreadsheet ingestion' },
+];
+const state = { page: 'overview', meta: null, filters: {} };
+
+// ---------- boot ----------
+(async function boot() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) document.body.classList.add('no-motion');
+  buildNav();
+  try { state.meta = await api('/api/meta'); } catch { state.meta = { cities: [], channels: [], studios: [], months: [] }; }
+  $('#chatMode').textContent = state.meta.llm_enabled ? 'LLM + engine' : 'deterministic engine';
+  buildFilters();
+  wireChrome();
+  initChat();
+  route();
+  if (new URLSearchParams(location.search).get('tour') === '1') setTimeout(startTour, 600);
+})();
+
+function buildNav() {
+  const nav = $('#nav'); nav.innerHTML = '';
+  NAV.forEach(n => {
+    if (n.section) nav.append(el('div', 'nav-section', n.section));
+    const item = el('div', 'nav-item', `<svg><use href="#${n.icon}"/></svg><span class="nav-label">${n.label}</span>`);
+    item.dataset.page = n.id;
+    item.onclick = () => go(n.id);
+    nav.append(item);
+  });
+}
+
+function buildFilters() {
+  const m = state.meta, bar = $('#filterBar'); bar.innerHTML = '';
+  const mk = (key, label, opts) => {
+    const s = el('select', 'select hide-sm');
+    s.append(new Option(label, ''));
+    opts.forEach(o => s.append(new Option(o.label || o, o.value || o)));
+    s.onchange = () => { state.filters[key] = s.value; route(); };
+    s.dataset.filter = key;
+    return s;
+  };
+  bar.append(mk('city', 'All cities', m.cities));
+  bar.append(mk('channel', 'All channels', m.channels));
+  bar.append(mk('studio', 'All studios', (m.studios || []).map(s => ({ label: s.studio_code + ' · ' + s.city, value: s.studio_code }))));
+  const months = m.months || [];
+  if (months.length) {
+    bar.append(mk('month_from', 'From month', months));
+    bar.append(mk('month_to', 'To month', months));
+  }
+}
+
+function qs() {
+  const p = new URLSearchParams();
+  for (const [k, val] of Object.entries(state.filters)) if (val) p.set(k, val);
+  return p.toString() ? '?' + p.toString() : '';
+}
+
+function go(page) { state.page = page; route(); $('#sidebar').classList.remove('show'); }
+
+function route() {
+  const n = NAV.find(x => x.id === state.page) || NAV[0];
+  $$('.nav-item').forEach(i => i.classList.toggle('active', i.dataset.page === state.page));
+  $('#pageTitle').textContent = n.label;
+  $('#pageSub').textContent = n.sub;
+  // filters only relevant on analytics pages
+  const showFilters = ['overview', 'funnel', 'channels', 'studios'].includes(state.page);
+  $('#filterBar').style.display = showFilters ? '' : 'none';
+  const c = $('#content'); c.innerHTML = '';
+  charts.clear();
+  (PAGES[state.page] || PAGES.overview)(c);
+}
+
+// ---------- shared render helpers ----------
+function card(title, hint, bodyHtml) {
+  const c = el('div', 'card');
+  if (title) c.append(el('div', 'card-title', `<span>${title}</span>${hint ? `<span class="hint">${hint}</span>` : ''}`));
+  if (bodyHtml != null) c.insertAdjacentHTML('beforeend', bodyHtml);
+  return c;
+}
+function chartCard(title, hint, h = '') {
+  const c = card(title, hint);
+  const node = el('div', 'chart' + (h ? ' ' + h : ''));
+  c.append(node);
+  return { card: c, node };
+}
+function skeletonGrid(c, cols, n) {
+  const g = el('div', `grid cols-${cols}`);
+  for (let i = 0; i < n; i++) { const s = el('div', 'card'); s.append(el('div', 'skel', ''), Object.assign(el('div', 'skel'), { style: 'height:60px;margin-top:10px' })); g.append(s); }
+  c.append(g);
+  return g;
+}
+function deltaBadge(d) {
+  if (d == null) return `<span class="delta flat">—</span>`;
+  const up = d > 0, cls = up ? 'up' : (d < 0 ? 'down' : 'flat');
+  const arrow = up ? '▲' : (d < 0 ? '▼' : '–');
+  return `<span class="delta ${cls}">${arrow} ${Math.abs(d)}%</span>`;
+}
+function sortableTable(columns, rows, fmts = {}) {
+  const t = el('table', 'data');
+  const thead = el('thead'); const tr = el('tr');
+  columns.forEach((col, i) => {
+    const th = el('th', 'sortable', col.label);
+    th.onclick = () => {
+      const asc = th.dataset.asc !== 'true'; th.dataset.asc = asc;
+      rows.sort((a, b) => { const x = a[col.key], y = b[col.key]; return (x > y ? 1 : x < y ? -1 : 0) * (asc ? 1 : -1); });
+      fill();
+    };
+    tr.append(th);
+  });
+  thead.append(tr); t.append(thead);
+  const tb = el('tbody'); t.append(tb);
+  function fill() {
+    tb.innerHTML = '';
+    rows.forEach(r => {
+      const row = el('tr');
+      columns.forEach(col => {
+        const f = fmts[col.key]; const val = f ? f(r[col.key], r) : r[col.key];
+        row.append(el('td', null, val == null ? '–' : val));
+      });
+      tb.append(row);
+    });
+  }
+  fill();
+  return t;
+}
+
+// ---------- pages ----------
+const PAGES = {};
+
+PAGES.overview = async (c) => {
+  const sk = skeletonGrid(c, 4, 4);
+  let d; try { d = await api('/api/overview' + qs()); } catch { c.innerHTML = '<div class="empty">Failed to load.</div>'; return; }
+  c.innerHTML = '';
+  const k = d.kpis.current, del = d.kpis.delta || {};
+  const tiles = [
+    ['Revenue', rp(k.revenue), del.revenue, k.revenue],
+    ['New Members', fmtInt(k.members), del.members, k.members],
+    ['Leads', fmtInt(k.leads), del.leads, k.leads],
+    ['Blended CAC', rp(k.cac), del.cac == null ? null : -del.cac, k.cac],
+    ['ROAS', (k.roas ?? '–') + '×', del.roas, k.roas],
+    ['Conv. Rate', pct(k.cr_overall), del.cr_overall, k.cr_overall],
+  ];
+  const kg = el('div', 'grid cols-6');
+  tiles.forEach(([label, val, d, raw], i) => {
+    const t = card(); t.classList.add('kpi'); t.dataset.tour = i === 0 ? 'kpi' : '';
+    t.innerHTML = `<div class="kpi-label">${label}</div><div class="kpi-value tnum">${val}</div>
+      <div class="kpi-foot">${deltaBadge(d)}<span style="color:var(--text-faint);font-size:11px">vs prev mo</span></div>`;
+    kg.append(t);
+  });
+  c.append(kg);
+
+  const row = el('div', 'grid cols-2'); row.style.marginTop = 'var(--s4)';
+  const trend = chartCard('Revenue vs Ad Spend', d.kpis.last_month ? 'monthly' : '');
+  trend.card.classList.add('span-2');
+  const feedCard = card('Insights Feed', 'auto-generated');
+  feedCard.dataset.tour = 'insights';
+  const feed = el('div', 'grid'); feed.style.gap = 'var(--s2)';
+  (d.insights || []).forEach(ins => {
+    const it = el('div', `insight ${ins.severity}`, `<div class="insight-dot"></div>
+      <div><div class="insight-title">${ins.title}</div><div class="insight-detail">${mdInline(ins.detail)}</div></div>`);
+    it.onclick = () => { if (ins.filter && Object.keys(ins.filter).length) applyFilter(ins.filter); go('funnel'); };
+    feed.append(it);
+  });
+  if (!d.insights.length) feed.append(el('div', 'empty', 'No insights yet.'));
+  feedCard.append(feed);
+  row.append(trend.card, feedCard);
+  c.append(row);
+
+  const row2 = el('div', 'grid cols-2'); row2.style.marginTop = 'var(--s4)';
+  const cr = chartCard('Lead → Qualified CR by City', 'watch Crestline from Sep');
+  cr.card.classList.add('span-2'); cr.card.dataset.tour = 'anomalystory';
+  row2.append(cr.card);
+  c.append(row2);
+
+  // charts
+  chart(trend.node, {
+    legend: { top: 4, data: ['Revenue', 'Ad Spend'] },
+    xAxis: { type: 'category', data: d.trend.map(r => r.year_month) },
+    yAxis: [{ type: 'value', axisLabel: { formatter: x => (x / 1e6).toFixed(0) + 'jt' } }],
+    series: [
+      { name: 'Revenue', type: 'line', smooth: true, showSymbol: false, areaStyle: { opacity: .12 },
+        lineStyle: { width: 3 }, data: d.trend.map(r => r.revenue) },
+      { name: 'Ad Spend', type: 'line', smooth: true, showSymbol: false, lineStyle: { width: 2, type: 'dashed' }, color: v('--warn'), data: d.trend.map(r => r.spend) },
+    ],
+  });
+  renderCityCR(cr.node, d.city_cr);
+};
+
+function renderCityCR(node, matrix, highlight) {
+  const cities = [...new Set(matrix.map(r => r.city))];
+  const months = [...new Set(matrix.map(r => r.year_month))].sort();
+  chart(node, {
+    legend: { top: 4 }, tooltip: { trigger: 'axis', valueFormatter: x => x == null ? '–' : x + '%' },
+    xAxis: { type: 'category', data: months },
+    yAxis: { type: 'value', axisLabel: { formatter: '{value}%' } },
+    series: cities.map(city => ({
+      name: city, type: 'line', smooth: true, symbol: 'circle', symbolSize: 5,
+      lineStyle: { width: city === highlight ? 4 : 2 },
+      emphasis: { focus: 'series' },
+      data: months.map(m => { const r = matrix.find(x => x.city === city && x.year_month === m); return r ? r.cr_lead_qualified_pct : null; }),
+    })),
+  });
+}
+
+PAGES.funnel = async (c) => {
+  skeletonGrid(c, 4, 4);
+  let d; try { d = await api('/api/funnel' + qs()); } catch { c.innerHTML = '<div class="empty">Failed.</div>'; return; }
+  c.innerHTML = '';
+  const k = d.kpis;
+  const kg = el('div', 'grid cols-4');
+  [['Leads', fmtInt(k.leads)], ['Visits', fmtInt(k.visited)], ['Members', fmtInt(k.members)], ['Lead→Member', pct(k.cr_overall)]]
+    .forEach(([l, val]) => { const t = card(); t.classList.add('kpi'); t.innerHTML = `<div class="kpi-label">${l}</div><div class="kpi-value tnum">${val}</div>`; kg.append(t); });
+  c.append(kg);
+
+  const row = el('div', 'grid cols-2'); row.style.marginTop = 'var(--s4)';
+  const fc = chartCard('Conversion Funnel', 'cohort-attributed to lead date');
+  const sc = card('Stage Conversion', '');
+  const steps = d.funnel.steps.map(s => ({ ...s }));
+  sc.append(sortableTable(
+    [{ key: 'from', label: 'From' }, { key: 'to', label: 'To' }, { key: 'rate', label: 'Rate' }, { key: 'drop', label: 'Drop-off' }],
+    steps, { rate: x => x == null ? '–' : `<strong>${x}%</strong>`, drop: x => fmtInt(x) }));
+  row.append(fc.card, sc); c.append(row);
+
+  const row2 = el('div', 'grid cols-2'); row2.style.marginTop = 'var(--s4)';
+  const lag = chartCard('Lead → Purchase Lag', 'how long to convert', 'short');
+  row2.append(lag.card); c.append(row2);
+
+  chart(fc.node, {
+    grid: { left: 10, right: 10, top: 20, bottom: 10 },
+    xAxis: { show: false, type: 'value' }, yAxis: { show: false, type: 'category' },
+    series: [{
+      type: 'funnel', left: '5%', width: '90%', minSize: '24%', gap: 3, label: { color: v('--text'), formatter: '{b}: {c}' },
+      itemStyle: { borderColor: v('--surface-1'), borderWidth: 2 },
+      data: d.funnel.stages.map((s, i) => ({ name: s[0].toUpperCase() + s.slice(1), value: d.funnel.values[i] })),
+    }],
+  });
+  chart(lag.node, {
+    xAxis: { type: 'category', data: d.cohort_lag.map(r => r.bucket) },
+    yAxis: { type: 'value' },
+    series: [{ type: 'bar', data: d.cohort_lag.map(r => r.n), itemStyle: { borderRadius: [6, 6, 0, 0] }, barWidth: '52%' }],
+  });
+};
+
+PAGES.channels = async (c) => {
+  skeletonGrid(c, 3, 3);
+  let d; try { d = await api('/api/channels' + qs()); } catch { c.innerHTML = '<div class="empty">Failed.</div>'; return; }
+  c.innerHTML = '';
+  const top = card('Channel Performance', 'sortable · click headers');
+  const exp = el('button', 'btn ghost', `<svg><use href="#i-download"/></svg>CSV`);
+  exp.style.cssText = 'position:absolute;top:14px;right:14px';
+  exp.onclick = () => exportCSV('channels', d.league);
+  top.append(exp);
+  top.append(sortableTable([
+    { key: 'channel', label: 'Channel' }, { key: 'group', label: 'Type' }, { key: 'leads', label: 'Leads' },
+    { key: 'members', label: 'Members' }, { key: 'spend', label: 'Spend' }, { key: 'cpl', label: 'CPL' },
+    { key: 'cac', label: 'CAC' }, { key: 'roas', label: 'ROAS' }, { key: 'revenue', label: 'Revenue' },
+  ], d.league, {
+    group: x => `<span class="pill ${x}">${x.replace('_', ' ')}</span>`,
+    leads: fmtInt, members: fmtInt, spend: rp, cpl: rp, cac: rp, revenue: rp,
+    roas: x => x == null ? '–' : `<strong>${x}×</strong>`,
+  }));
+  c.append(top);
+
+  const row = el('div', 'grid cols-2'); row.style.marginTop = 'var(--s4)';
+  const scatter = chartCard('Spend → Revenue Efficiency', 'bubble = members');
+  const mix = chartCard('Channel Mix Over Time', 'lead share by group');
+  row.append(scatter.card, mix.card); c.append(row);
+
+  if (d.scd2 && d.scd2.length) {
+    const scd = card('Channel Mapping History (SCD2)', 'data-engineering: every remap kept');
+    scd.style.marginTop = 'var(--s4)';
+    scd.append(sortableTable([
+      { key: 'channel_raw', label: 'Raw label' }, { key: 'channel_name', label: 'Channel' },
+      { key: 'channel_group', label: 'Group' }, { key: 'valid_from', label: 'Valid from' }, { key: 'valid_to', label: 'Valid to' },
+    ], d.scd2, { channel_group: x => `<span class="pill ${x}">${x.replace('_', ' ')}</span>`,
+      valid_to: x => x === 'current' ? '<span class="pill referral">current</span>' : x }));
+    c.append(scd);
+  }
+
+  chart(scatter.node, {
+    grid: { left: 60, bottom: 40 },
+    xAxis: { type: 'value', name: 'Ad Spend', nameLocation: 'middle', nameGap: 28, axisLabel: { formatter: x => (x / 1e6).toFixed(0) + 'jt' } },
+    yAxis: { type: 'value', name: 'Revenue', axisLabel: { formatter: x => (x / 1e6).toFixed(0) + 'jt' } },
+    tooltip: { formatter: p => `<b>${p.data[3]}</b><br>Spend ${rp(p.data[0])}<br>Revenue ${rp(p.data[1])}<br>${p.data[2]} members` },
+    series: [{ type: 'scatter', symbolSize: d => Math.max(12, Math.sqrt(d[2]) * 2.5),
+      data: d.league.filter(c => c.spend > 0).map(c => [c.spend, c.revenue, c.members, c.channel]),
+      itemStyle: { opacity: .8 } }],
+  });
+  const groups = [...new Set(d.mix.map(r => r.channel_group))];
+  const months = [...new Set(d.mix.map(r => r.year_month))].sort();
+  chart(mix.node, {
+    legend: { top: 4 }, xAxis: { type: 'category', data: months }, yAxis: { type: 'value' },
+    series: groups.map(g => ({ name: g.replace('_', ' '), type: 'line', stack: 'x', areaStyle: { opacity: .5 },
+      smooth: true, showSymbol: false, lineStyle: { width: 0 },
+      data: months.map(m => { const r = d.mix.find(x => x.channel_group === g && x.year_month === m); return r ? r.leads : 0; }) })),
+  });
+};
+
+PAGES.studios = async (c) => {
+  skeletonGrid(c, 3, 3);
+  let d; try { d = await api('/api/studios' + qs()); } catch { c.innerHTML = '<div class="empty">Failed.</div>'; return; }
+  c.innerHTML = '';
+  const maxRev = Math.max(...d.league.map(s => s.revenue || 0), 1);
+  const top = card('Studio League Table', 'ranked by revenue');
+  top.append(sortableTable([
+    { key: 'studio_name', label: 'Studio' }, { key: 'city', label: 'City' }, { key: 'capacity_tier', label: 'Tier' },
+    { key: 'leads', label: 'Leads' }, { key: 'members', label: 'Members' }, { key: 'revenue', label: 'Revenue' }, { key: 'attainment', label: 'Target %' },
+  ], d.league, {
+    leads: fmtInt, members: fmtInt,
+    revenue: (x) => `<div class="bar-cell"><div class="bar" style="width:${(x / maxRev * 100).toFixed(0)}%"></div><span>${rp(x)}</span></div>`,
+    attainment: x => x == null ? '–' : `<span class="delta ${x >= 100 ? 'up' : x >= 95 ? 'flat' : 'down'}">${x}%</span>`,
+    capacity_tier: x => `<span class="pill">${x}</span>`,
+  }));
+  c.append(top);
+
+  const row = el('div', 'grid cols-2'); row.style.marginTop = 'var(--s4)';
+  const byCity = chartCard('Members by City', '');
+  const tierChart = chartCard('Revenue by Capacity Tier', '');
+  row.append(byCity.card, tierChart.card); c.append(row);
+
+  const cityAgg = {}, tierAgg = {};
+  d.league.forEach(s => { cityAgg[s.city] = (cityAgg[s.city] || 0) + (s.members || 0); tierAgg[s.capacity_tier] = (tierAgg[s.capacity_tier] || 0) + (s.revenue || 0); });
+  chart(byCity.node, { xAxis: { type: 'category', data: Object.keys(cityAgg) }, yAxis: { type: 'value' },
+    series: [{ type: 'bar', data: Object.values(cityAgg), itemStyle: { borderRadius: [6, 6, 0, 0], color: v('--c1') }, barWidth: '46%' }] });
+  chart(tierChart.node, { tooltip: { trigger: 'item', valueFormatter: rp },
+    series: [{ type: 'pie', radius: ['45%', '70%'], itemStyle: { borderColor: v('--surface-1'), borderWidth: 3 },
+      label: { color: v('--text-dim') }, data: Object.entries(tierAgg).map(([k, val]) => ({ name: k, value: val })) }] });
+};
+
+PAGES.revenue = async (c) => {
+  skeletonGrid(c, 2, 2);
+  let d; try { d = await api('/api/revenue'); } catch { c.innerHTML = '<div class="empty">Failed.</div>'; return; }
+  c.innerHTML = '';
+  const row = el('div', 'grid cols-2');
+  const mix = chartCard('Monthly Revenue by Plan', 'stacked'); mix.card.classList.add('span-2');
+  row.append(mix.card); c.append(row);
+
+  const row2 = el('div', 'grid cols-2'); row2.style.marginTop = 'var(--s4)';
+  const att = chartCard('Revenue Attainment by City', 'vs target', 'short');
+  const priceCard = card('Price Book Changes', 'effective-dated · SCD');
+  priceCard.append(sortableTable([
+    { key: 'plan_name', label: 'Plan' }, { key: 'monthly_price', label: 'Price' },
+    { key: 'valid_from', label: 'From' }, { key: 'valid_to', label: 'To' },
+  ], d.price_changes.map(p => ({ ...p, valid_from: String(p.valid_from), valid_to: String(p.valid_to) })),
+    { monthly_price: rp, valid_to: x => x.startsWith('9999') ? '<span class="pill referral">current</span>' : x }));
+  row2.append(att.card, priceCard); c.append(row2);
+
+  const plans = [...new Set(d.plan_mix.map(r => r.plan_name))];
+  const months = [...new Set(d.plan_mix.map(r => r.year_month))].sort();
+  chart(mix.node, {
+    legend: { top: 4 }, xAxis: { type: 'category', data: months },
+    yAxis: { type: 'value', axisLabel: { formatter: x => (x / 1e6).toFixed(0) + 'jt' } },
+    series: plans.map(pl => ({ name: pl, type: 'bar', stack: 'r',
+      data: months.map(m => { const r = d.plan_mix.find(x => x.plan_name === pl && x.year_month === m); return r ? r.revenue : 0; }) })),
+  });
+  chart(att.node, {
+    grid: { left: 90 }, xAxis: { type: 'value', axisLabel: { formatter: '{value}%' }, max: 110 },
+    yAxis: { type: 'category', data: d.attainment.map(r => r.city) },
+    tooltip: { trigger: 'axis' },
+    series: [{ type: 'bar', data: d.attainment.map(r => ({ value: r.attainment, itemStyle: { color: r.attainment >= 100 ? v('--good') : v('--warn') } })),
+      markLine: { silent: true, data: [{ xAxis: 100 }], lineStyle: { color: v('--text-faint') }, label: { formatter: 'target' } }, barWidth: '46%' }],
+  });
+};
+
+PAGES.forecast = async (c) => {
+  skeletonGrid(c, 2, 2);
+  let d; try { d = await api('/api/forecast?horizon=3'); } catch { c.innerHTML = '<div class="empty">Failed.</div>'; return; }
+  c.innerHTML = '';
+  const head = el('div', 'grid cols-3');
+  const nxt = d.forecast[0];
+  [['Next-Month Forecast', rp(nxt.forecast), `range ${rp(nxt.lower)}–${rp(nxt.upper)}`],
+   ['Chosen Method', d.best_method.replace(/_/g, ' '), 'lowest backtest MAPE'],
+   ['Backtest MAPE', (d.backtest_mape[d.best_method]) + '%', 'mean abs % error']]
+    .forEach(([l, val, sub]) => { const t = card(); t.classList.add('kpi'); t.innerHTML = `<div class="kpi-label">${l}</div><div class="kpi-value tnum" style="font-size:22px">${val}</div><div style="color:var(--text-faint);font-size:11px">${sub}</div>`; head.append(t); });
+  c.append(head);
+
+  const main = chartCard('Revenue Forecast (3-month horizon)', 'shaded = confidence band'); main.card.style.marginTop = 'var(--s4)';
+  c.append(main.card);
+
+  const bt = card('Method Backtest', 'honest model comparison — 1-step rolling origin'); bt.style.marginTop = 'var(--s4)';
+  bt.append(sortableTable([{ key: 'method', label: 'Method' }, { key: 'mape', label: 'MAPE %' }, { key: 'note', label: '' }],
+    Object.entries(d.backtest_mape).map(([k, val]) => ({ method: k.replace(/_/g, ' '), mape: val, note: k === d.best_method ? '<span class="delta up">selected</span>' : '' })),
+    { mape: x => `<strong>${x}%</strong>` }));
+  c.append(bt);
+
+  const hist = d.history, fc = d.forecast;
+  const cats = hist.map(h => h.year_month).concat(fc.map(f => f.year_month));
+  const actual = hist.map(h => h.revenue).concat(fc.map(() => null));
+  const line = hist.map(() => null); line[hist.length - 1] = hist[hist.length - 1].revenue;
+  fc.forEach(f => line.push(f.forecast));
+  const band = hist.map(() => null);
+  const lower = [...band]; const upperDiff = [...band];
+  lower[hist.length - 1] = hist[hist.length - 1].revenue; upperDiff[hist.length - 1] = 0;
+  fc.forEach(f => { lower.push(f.lower); upperDiff.push(f.upper - f.lower); });
+  chart(main.node, {
+    legend: { top: 4, data: ['Actual', 'Forecast'] }, tooltip: { trigger: 'axis', valueFormatter: rp },
+    xAxis: { type: 'category', boundaryGap: false, data: cats },
+    yAxis: { type: 'value', axisLabel: { formatter: x => (x / 1e6).toFixed(0) + 'jt' } },
+    series: [
+      { name: 'lower', type: 'line', stack: 'band', lineStyle: { opacity: 0 }, showSymbol: false, data: lower, silent: true, tooltip: { show: false } },
+      { name: 'band', type: 'line', stack: 'band', lineStyle: { opacity: 0 }, showSymbol: false, areaStyle: { color: v('--accent-glow') }, data: upperDiff, silent: true, tooltip: { show: false } },
+      { name: 'Actual', type: 'line', smooth: true, showSymbol: false, lineStyle: { width: 3 }, data: actual },
+      { name: 'Forecast', type: 'line', smooth: true, showSymbol: true, symbolSize: 6, lineStyle: { width: 3, type: 'dashed', color: v('--accent-2') }, itemStyle: { color: v('--accent-2') }, data: line },
+    ],
+  });
+};
+
+PAGES.anomalies = async (c) => {
+  skeletonGrid(c, 1, 2);
+  let d; try { d = await api('/api/anomalies'); } catch { c.innerHTML = '<div class="empty">Failed.</div>'; return; }
+  c.innerHTML = '';
+  const cr = chartCard('Lead → Qualified CR by City', 'rolling z-score scan');
+  c.append(cr.card);
+  const list = card('Detected Anomalies', `${d.anomalies.length} findings · |z| ≥ 2`); list.style.marginTop = 'var(--s4)';
+  if (!d.anomalies.length) list.append(el('div', 'empty', 'No significant anomalies.'));
+  else d.anomalies.forEach(a => {
+    const it = el('div', `insight ${a.direction === 'drop' ? 'alert' : 'info'}`,
+      `<div class="insight-dot"></div><div><div class="insight-title">${a.metric} ${a.direction} · ${a.dimension}</div>
+       <div class="insight-detail">${a.value} vs expected ~${a.expected} (<strong>${a.deviation_pct}%</strong>, z=${a.z}) around ${a.label}</div></div>`);
+    it.onclick = () => { applyFilter(a.filter); go('funnel'); };
+    list.append(it);
+  });
+  c.append(list);
+  // highlight the most anomalous city
+  const worst = d.anomalies[0];
+  renderCityCR(cr.node, d.city_cr, worst ? (worst.dimension.split(': ')[1]) : null);
+};
+
+PAGES.quality = async (c) => {
+  skeletonGrid(c, 4, 4);
+  let d; try { d = await api('/api/quality'); } catch { c.innerHTML = '<div class="empty">Failed.</div>'; return; }
+  c.innerHTML = '';
+  const s = d.summary;
+  if (!s.available) { c.append(card('Data Quality', '', '<div class="empty">No dbt artifacts found. Build the funnel-warehouse project to populate.</div>')); return; }
+  const kg = el('div', 'grid cols-4');
+  [['Tests Passed', `${s.tests_passed}/${s.tests_total}`, `${s.pass_rate}% pass`],
+   ['Models Built', s.models_built, 'dbt run'],
+   ['Last Build', s.elapsed_time ? s.elapsed_time + 's' : '–', 'wall time'],
+   ['dbt Version', s.dbt_version || '–', (s.generated_at || '').slice(0, 10)]]
+    .forEach(([l, val, sub]) => { const t = card(); t.classList.add('kpi'); t.innerHTML = `<div class="kpi-label">${l}</div><div class="kpi-value tnum" style="font-size:22px">${val}</div><div style="color:var(--text-faint);font-size:11px">${sub}</div>`; kg.append(t); });
+  c.append(kg);
+
+  const row = el('div', 'grid cols-2'); row.style.marginTop = 'var(--s4)';
+  const tb = card('Tests by Type', '');
+  tb.append(sortableTable([{ key: 'kind', label: 'Test type' }, { key: 'passed', label: 'Passed' }, { key: 'total', label: 'Total' }],
+    d.tests, { kind: x => `<span class="pill">${x.replace(/_/g, ' ')}</span>`, passed: (x, r) => `<span class="delta ${x === r.total ? 'up' : 'down'}">${x}</span>` }));
+  const fr = card('Mart Freshness', '');
+  fr.append(sortableTable([{ key: 'table', label: 'Table' }, { key: 'rows', label: 'Rows' }, { key: 'max_date', label: 'Max date' }],
+    d.freshness, { rows: fmtInt }));
+  row.append(tb, fr); c.append(row);
+
+  const lin = card('Model Lineage', `${d.lineage.nodes.length} nodes · staging → marts`); lin.style.marginTop = 'var(--s4)'; lin.dataset.tour = 'lineage';
+  const ln = el('div', 'chart tall'); lin.append(ln); c.append(lin);
+  if (d.lineage.available && d.lineage.nodes.length) renderLineage(ln, d.lineage);
+  else lin.append(el('div', 'empty', 'No manifest.json found.'));
+};
+
+function renderLineage(node, g) {
+  const layerColors = [v('--c3'), v('--c5'), v('--c6'), v('--c2')];
+  chart(node, {
+    tooltip: { formatter: p => p.dataType === 'node' ? `<b>${p.data.name}</b><br>${p.data.layer}` : '' },
+    legend: [{ data: g.categories.map((c, i) => ({ name: c })), top: 4, textStyle: { color: v('--text-dim') } }],
+    series: [{
+      type: 'graph', layout: 'force', roam: true, draggable: true,
+      force: { repulsion: 220, edgeLength: [60, 140], gravity: .08 },
+      categories: g.categories.map((c, i) => ({ name: c, itemStyle: { color: layerColors[i] } })),
+      label: { show: true, color: v('--text'), fontSize: 10, position: 'right' },
+      lineStyle: { color: v('--border-strong'), curveness: .15, width: 1.4 },
+      edgeSymbol: ['none', 'arrow'], edgeSymbolSize: 6,
+      emphasis: { focus: 'adjacency', lineStyle: { width: 2.5, color: v('--accent') } },
+      data: g.nodes.map(n => ({ id: n.id, name: n.name, category: n.category, layer: n.layer, symbolSize: n.layer === 'marts' ? 26 : n.layer === 'source' ? 14 : 20 })),
+      links: g.links,
+    }],
+  });
+}
+
+PAGES.sheets = async (c) => {
+  let d; try { d = await api('/api/sheets'); } catch { d = null; }
+  c.innerHTML = '';
+  if (!d || !d.available) { c.append(card('Sheet Sync', '', '<div class="empty">Sheet Sync not initialized.<br>Run <code>python -m sheetsync.seed</code> then <code>python -m sheetsync.run</code>.</div>')); return; }
+  renderSheets(c, d);
+};
+
+function renderSheets(c, d) {
+  // header KPIs + sync button
+  const t = d.totals;
+  const head = el('div', 'grid cols-4');
+  [['Sheets Tracked', d.sheets.length, 'studio front-desk logs'],
+   ['Rows Merged', fmtInt(t.rows_merged), 'idempotent MERGE'],
+   ['Quarantined', t.quarantined, 'drift held back'],
+   ['Deletions Caught', t.deletes, 'vs prior snapshot']]
+    .forEach(([l, val, sub]) => { const k = card(); k.classList.add('kpi'); k.innerHTML = `<div class="kpi-label">${l}</div><div class="kpi-value tnum" style="font-size:22px">${val}</div><div style="color:var(--text-faint);font-size:11px">${sub}</div>`; head.append(k); });
+  c.append(head);
+
+  const bar = el('div'); bar.style.cssText = 'display:flex;gap:8px;margin-top:var(--s4)';
+  const syncBtn = el('button', 'btn primary', `<svg><use href="#i-play"/></svg> Sync now`);
+  syncBtn.dataset.tour = 'sync';
+  syncBtn.onclick = async () => { syncBtn.disabled = true; syncBtn.innerHTML = 'Syncing…'; try { await fetch('/api/sheets/sync', { method: 'POST' }); toast('Sync complete'); go('sheets'); } catch { toast('Sync failed'); syncBtn.disabled = false; } };
+  bar.append(syncBtn);
+  c.append(bar);
+
+  // per-sheet health cards
+  const grid = el('div', 'grid cols-3'); grid.style.marginTop = 'var(--s4)';
+  d.sheets.forEach(s => {
+    const drift = s.drift && s.drift.length;
+    const sev = s.status === 'quarantined' ? 'alert' : (s.status.includes('delete') ? 'info' : 'good');
+    const k = card();
+    k.style.borderColor = drift ? 'var(--bad)' : 'var(--border)';
+    let body = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <strong>${s.sheet}</strong><span class="delta ${sev === 'good' ? 'up' : sev === 'alert' ? 'down' : 'flat'}">${s.status}</span></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;color:var(--text-dim)">
+        <div>In: <strong class="tnum">${fmtInt(s.rows_in)}</strong></div>
+        <div>Merged: <strong class="tnum">${fmtInt(s.rows_merged)}</strong></div>
+        <div>Errors: <strong class="tnum">${fmtInt(s.rows_error)}</strong></div>
+        <div>Deletes: <strong class="tnum">${fmtInt(s.deletes)}</strong></div>
+      </div>`;
+    if (drift) {
+      body += `<div style="margin-top:10px;padding:9px;border-radius:8px;background:var(--bad-dim);border:1px solid rgba(251,113,133,.3)">
+        <div style="font-size:11px;color:var(--bad);font-weight:600;margin-bottom:4px">⚠ SCHEMA DRIFT — quarantined</div>`;
+      s.drift.forEach(dr => {
+        body += `<div style="font-size:12px;margin-top:6px">Unknown column <code>${dr.unknown_header}</code><br>
+          → suggest <strong>${dr.suggestion}</strong> <span class="pill">${Math.round(dr.confidence * 100)}% conf</span>
+          <div style="color:var(--text-faint);font-size:10px;margin-top:2px;font-family:var(--mono)">${dr.evidence}</div>
+          <button class="btn" style="margin-top:6px;padding:4px 10px;font-size:11px" data-approve="${dr.unknown_header}|${dr.suggestion}">Approve mapping</button></div>`;
+      });
+      body += `</div>`;
+    }
+    if (s.last_sync) body += `<div style="margin-top:8px;font-size:10px;color:var(--text-faint);font-family:var(--mono)">last sync ${s.last_sync} · ${s.duration_ms}ms</div>`;
+    k.insertAdjacentHTML('beforeend', body);
+    grid.append(k);
+  });
+  c.append(grid);
+  $$('[data-approve]', grid).forEach(b => b.onclick = () => {
+    const [hdr, sug] = b.dataset.approve.split('|');
+    toast(`Mapping approved: ${hdr} → ${sug}. In production this writes the alias to the contract YAML + re-syncs.`);
+    b.disabled = true; b.textContent = 'Approved ✓';
+  });
+
+  // recent sync log
+  const log = card('Recent Sync Activity', 'audit trail'); log.style.marginTop = 'var(--s4)';
+  log.append(sortableTable([
+    { key: 'at', label: 'When' }, { key: 'sheet', label: 'Sheet' }, { key: 'status', label: 'Status' },
+    { key: 'merged', label: 'Merged' }, { key: 'deletes', label: 'Deletes' }, { key: 'sync_id', label: 'Sync ID' },
+  ], d.recent, {
+    status: x => `<span class="pill ${x === 'quarantined' ? 'organic' : x.includes('delete') ? 'paid_search' : 'referral'}">${x}</span>`,
+    merged: fmtInt, sync_id: x => `<code>${x}</code>`,
+  }));
+  c.append(log);
+}
+
+// ---------- filters / export ----------
+function applyFilter(f) {
+  state.filters = { ...state.filters };
+  ['city', 'channel', 'studio'].forEach(k => { if (f[k] != null) state.filters[k] = f[k]; });
+  $$('#filterBar select').forEach(s => { const k = s.dataset.filter; if (f[k] != null) s.value = f[k]; });
+  toast('Filter applied: ' + Object.values(f).join(', '));
+}
+function exportCSV(name, rows) {
+  if (!rows || !rows.length) return;
+  const cols = Object.keys(rows[0]);
+  const csv = [cols.join(','), ...rows.map(r => cols.map(c => JSON.stringify(r[c] ?? '')).join(','))].join('\n');
+  const a = el('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  a.download = `fitflow_${name}.csv`; a.click();
+  toast('Exported ' + name + '.csv');
+}
+
+// ---------- chrome wiring ----------
+function wireChrome() {
+  $('#toggleSidebar').onclick = () => {
+    if (matchMedia('(max-width:860px)').matches) $('#sidebar').classList.toggle('show');
+    else $('#app').classList.toggle('collapsed');
+  };
+  $('#cmdkOpen').onclick = openCmdk;
+  $('#scrim').onclick = closeCmdk;
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCmdk(); }
+    if (e.key === 'Escape') { closeCmdk(); $('#chatPanel').classList.remove('open'); }
+  });
+}
+
+// ---------- chat ----------
+function initChat() {
+  $('#fab').onclick = () => { $('#chatPanel').classList.add('open'); $('#chatText').focus(); $('#fab').style.display = 'none'; };
+  $('#chatClose').onclick = () => { $('#chatPanel').classList.remove('open'); $('#fab').style.display = ''; };
+  const ta = $('#chatText');
+  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(120, ta.scrollHeight) + 'px'; });
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#chatForm').requestSubmit(); } });
+  $('#chatForm').onsubmit = e => { e.preventDefault(); const q = ta.value.trim(); if (q) { ta.value = ''; ta.style.height = 'auto'; sendChat(q); } };
+  botSay({ text: `Hi! I'm your **AI Analyst** for FitFlow Studios. Ask me about revenue, members, CAC, ROAS, conversion, forecasts or anomalies — in English or Indonesian.`,
+    followups: ['Revenue by channel for Q3', 'Kenapa CR Crestline turun September?', 'Which studios miss target?', 'Forecast next month revenue'] });
+}
+function addMsg(role) { const m = el('div', `msg ${role}`); const b = el('div', 'bubble'); m.append(b); $('#chatBody').append(m); $('#chatBody').scrollTop = 1e6; return b; }
+function botSay(ans) {
+  const b = addMsg('bot');
+  b.innerHTML = mdInline(ans.text || '');
+  if (ans.table) b.append(renderMiniTable(ans.table));
+  if (ans.chart) { const cn = el('div', 'msg-chart'); b.append(cn); setTimeout(() => chart(cn, ans.chart), 30); }
+  if (ans.provenance) { const p = el('div', 'prov', `ƒ ${ans.provenance}`); b.append(p); }
+  if (ans.followups && ans.followups.length) {
+    const chips = el('div', 'chips');
+    ans.followups.forEach(f => { const ch = el('div', 'chip', f); ch.onclick = () => sendChat(f); chips.append(ch); });
+    b.append(chips);
+  }
+  $('#chatBody').scrollTop = 1e6;
+}
+function renderMiniTable(t) {
+  const wrap = el('div', 'msg-table'); const tbl = el('table', 'data');
+  tbl.innerHTML = `<thead><tr>${t.columns.map(c => `<th>${c}</th>`).join('')}</tr></thead>
+    <tbody>${t.rows.slice(0, 8).map(r => `<tr>${t.columns.map(c => `<td>${r[c] ?? '–'}</td>`).join('')}</tr>`).join('')}</tbody>`;
+  wrap.append(tbl); return wrap;
+}
+async function sendChat(q) {
+  if ($('#fab').style.display === 'none') {} else { $('#chatPanel').classList.add('open'); $('#fab').style.display = 'none'; }
+  addMsg('user').textContent = q; $('#chatBody').scrollTop = 1e6;
+  const typing = addMsg('bot'); typing.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
+  try {
+    // try streaming endpoint; fall back to JSON
+    const res = await fetch('/api/ask/stream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q }) });
+    if (res.status === 429) { typing.closest('.msg').remove(); botSay({ text: '⏳ Rate limit reached — try again in a moment.' }); return; }
+    const reader = res.body.getReader(); const dec = new TextDecoder();
+    let buf = '', answer = null, narration = '';
+    typing.closest('.msg').remove();
+    const b = addMsg('bot'); let chartNode = null;
+    while (true) {
+      const { done, value } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const parts = buf.split('\n\n'); buf = parts.pop();
+      for (const part of parts) {
+        const ev = part.match(/event: (\w+)/)?.[1]; const dataLine = part.match(/data: (.*)/s)?.[1];
+        if (!ev || !dataLine) continue;
+        const payload = JSON.parse(dataLine);
+        if (ev === 'answer') {
+          answer = payload;
+          if (payload.table) b.append(renderMiniTable(payload.table));
+          if (payload.chart) { chartNode = el('div', 'msg-chart'); }
+        } else if (ev === 'token') {
+          narration += payload.t; b.innerHTML = mdInline(narration);
+          if (answer?.table) b.append(renderMiniTable(answer.table));
+        } else if (ev === 'done') {
+          if (chartNode) { b.append(chartNode); chart(chartNode, answer.chart); }
+          if (answer?.provenance) b.append(el('div', 'prov', `ƒ ${answer.provenance}`));
+          if (answer?.followups?.length) { const chips = el('div', 'chips'); answer.followups.forEach(f => { const ch = el('div', 'chip', f); ch.onclick = () => sendChat(f); chips.append(ch); }); b.append(chips); }
+        }
+      }
+      $('#chatBody').scrollTop = 1e6;
+    }
+  } catch (err) {
+    typing.closest('.msg')?.remove();
+    try { const ans = await (await fetch('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q }) })).json(); botSay(ans); }
+    catch { botSay({ text: 'Something went wrong reaching the analyst.' }); }
+  }
+}
+
+// ---------- command palette ----------
+let cmdkItems = [], cmdkSel = 0;
+function openCmdk() {
+  $('#scrim').classList.add('open'); $('#cmdk').classList.add('open');
+  const inp = $('#cmdkInput'); inp.value = ''; inp.focus(); buildCmdk('');
+  inp.oninput = () => buildCmdk(inp.value);
+  inp.onkeydown = e => {
+    if (e.key === 'ArrowDown') { cmdkSel = Math.min(cmdkSel + 1, cmdkItems.length - 1); paintCmdk(); e.preventDefault(); }
+    if (e.key === 'ArrowUp') { cmdkSel = Math.max(cmdkSel - 1, 0); paintCmdk(); e.preventDefault(); }
+    if (e.key === 'Enter') { cmdkItems[cmdkSel]?.run(); }
+  };
+}
+function closeCmdk() { $('#scrim').classList.remove('open'); $('#cmdk').classList.remove('open'); }
+function buildCmdk(q) {
+  const ql = q.toLowerCase();
+  const nav = NAV.map(n => ({ icon: n.icon, label: n.label, tag: 'Page', run: () => { closeCmdk(); go(n.id); } }));
+  const asks = ['Revenue by channel for Q3', 'Why did CR drop in Crestline?', 'Which studios miss target?', 'Forecast next month revenue', 'CAC per channel last month']
+    .map(a => ({ icon: 'i-ai', label: a, tag: 'Ask AI', run: () => { closeCmdk(); sendChat(a); } }));
+  cmdkItems = [...nav, ...asks].filter(i => !ql || i.label.toLowerCase().includes(ql));
+  cmdkSel = 0; paintCmdk();
+}
+function paintCmdk() {
+  const list = $('#cmdkList'); list.innerHTML = '';
+  cmdkItems.forEach((it, i) => {
+    const row = el('div', 'cmdk-row' + (i === cmdkSel ? ' sel' : ''), `<svg><use href="#${it.icon}"/></svg><span>${it.label}</span><span class="tag">${it.tag}</span>`);
+    row.onclick = it.run; row.onmouseenter = () => { cmdkSel = i; };
+    list.append(row);
+  });
+  if (!cmdkItems.length) list.append(el('div', 'empty', 'No matches'));
+}
+
+// ---------- guided tour ----------
+const TOUR = [
+  { sel: '[data-tour="kpi"]', title: '1 · Live KPIs', body: 'Every tile is a real aggregate from the warehouse with month-over-month deltas. No hardcoded numbers.' },
+  { sel: '[data-tour="insights"]', title: '2 · Auto-Insights', body: 'This feed is generated by an anomaly + target-pace engine. Click any item to jump into a pre-filtered view.' },
+  { sel: '[data-tour="anomalystory"]', title: '3 · The story it found', body: "Crestline's lead quality collapses from September — visible here, hidden in blended averages. The AI explains why.", page: 'overview' },
+  { sel: '#fab', title: '4 · AI Analyst (no API key)', body: 'Ask in Indonesian or English. Answers carry real numbers, a chart, and the SQL provenance — all from a deterministic engine.' },
+  { sel: '[data-tour="lineage"]', title: '5 · Real dbt lineage', body: 'Parsed live from dbt manifest.json — staging → marts. This is the data-engineering proof.', page: 'quality' },
+];
+let tourIdx = 0;
+async function startTour() {
+  tourIdx = 0; showTourStep();
+}
+async function showTourStep() {
+  $('#tourLayer')?.remove();
+  const step = TOUR[tourIdx]; if (!step) return;
+  if (step.page && state.page !== step.page) { go(step.page); await new Promise(r => setTimeout(r, 450)); }
+  if (step.sel === '#fab' && $('#fab').style.display === 'none') { $('#chatClose').click(); }
+  const target = $(step.sel); if (!target) { tourIdx++; return showTourStep(); }
+  const r = target.getBoundingClientRect();
+  const layer = el('div', 'tour'); layer.id = 'tourLayer';
+  const cardE = el('div', 'tour-card');
+  cardE.innerHTML = `<h4>${step.title}</h4><p>${step.body}</p>
+    <div class="tour-foot"><div class="tour-dots">${TOUR.map((_, i) => `<i class="${i === tourIdx ? 'on' : ''}"></i>`).join('')}</div>
+    <div><button class="btn ghost" id="tourSkip">Skip</button> <button class="btn primary" id="tourNext">${tourIdx === TOUR.length - 1 ? 'Done' : 'Next'}</button></div></div>`;
+  layer.append(cardE); document.body.append(layer);
+  // position card near target
+  let top = r.bottom + 12, left = r.left;
+  if (top + 180 > innerHeight) top = Math.max(20, r.top - 190);
+  left = Math.min(left, innerWidth - 340);
+  cardE.style.top = top + 'px'; cardE.style.left = Math.max(16, left) + 'px';
+  // spotlight ring
+  target.style.outline = '2px solid var(--accent)'; target.style.outlineOffset = '3px'; target.style.borderRadius = '14px';
+  target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const cleanup = () => { target.style.outline = ''; layer.remove(); };
+  $('#tourSkip').onclick = cleanup;
+  $('#tourNext').onclick = () => { cleanup(); tourIdx++; if (tourIdx < TOUR.length) showTourStep(); else toast('Tour complete — explore freely!'); };
+}
