@@ -55,14 +55,6 @@ def _ym(d: date) -> str:
     return f"{d.year}-{d.month:02d}"
 
 
-def _studio_targets(rng: random.Random) -> dict[str, float]:
-    """Annual target per studio (monthly targets spread across 12 months)."""
-    base = {"Premium": 2_400_000_000, "Standard": 1_200_000_000}
-    return {sc: round(rng.uniform(0.85, 1.15) * base[tier] / 12)
-            for sc, _, _, tier in STUDIOS
-            for sc, _, _, tier in [STUDIOS[[s[0] for s in STUDIOS].index(sc)]]}
-
-
 def _lead_id() -> str:
     return f"L{uuid.uuid4().hex[:10].upper()}"
 
@@ -75,6 +67,16 @@ def generate(db_path: str) -> None:
 
     print(f"Generating full synthetic warehouse → {db_path} ...")
     p.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        _generate_inner(p)
+    except BaseException:
+        import traceback
+        traceback.print_exc()
+        p.unlink(missing_ok=True)
+        raise
+
+
+def _generate_inner(p: Path) -> None:
     con = duckdb.connect(str(p))
 
     schemas = ["main_marts", "main_intermediate", "main_seeds", "snapshots"]
@@ -110,7 +112,7 @@ def generate(db_path: str) -> None:
 
     # ── target revenue per studio per month ─────────────────────
     rng = random.Random(42)
-    monthly_target: dict[str, float] = {}
+    monthly_target: dict[str, int] = {}
     for sc, _, city, tier in STUDIOS:
         base = 200_000_000 if tier == "Premium" else 100_000_000
         for m in MONTHS:
@@ -124,9 +126,9 @@ def generate(db_path: str) -> None:
 
     # ── daily funnel + revenue + spend ──────────────────────────
     # Pre-compute month-level aggregates for mart_executive_scorecard
-    m_revenue: dict[str, dict[str, float]] = {}   # { city: { ym: rev } }
-    m_target: dict[str, dict[str, float]] = {}
-    m_cr: dict[str, dict[str, float]] = {}
+    m_revenue: dict[str, float] = {}   # key = "city|ym" → total rev
+    m_target: dict[str, float] = {}
+    m_cr: dict[str, float] = {}
 
     daily_leads: list[dict] = []
     daily_qualified: list[dict] = []
@@ -200,7 +202,7 @@ def generate(db_path: str) -> None:
     for city in cities:
         city_studios = [sc for sc, _, c, _ in STUDIOS if c == city]
         for ym in MONTHS:
-            rev = sum(m_revenue.get(f"{city}|{ym}", 0))
+            rev = m_revenue.get(f"{city}|{ym}", 0)
             tgt = sum(monthly_target.get(f"{sc}|{ym}", 0) for sc in city_studios)
             cr = round(rng.uniform(18.0, 42.0), 1)
             # Crestline anomaly: Sept drop
