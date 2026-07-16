@@ -32,9 +32,11 @@ class Settings:
     sync_db: str = os.getenv("HUB_SYNC_DB", str(ROOT / "data" / "sync.duckdb"))
 
     # Optional tier-2 LLM (OpenAI-compatible). Absent => deterministic-only.
+    agent_db_path: str = os.getenv("HUB_AGENT_DB", str(ROOT / "data" / "agent.duckdb"))
+
     llm_api_key: str | None = os.getenv("LLM_API_KEY") or None
-    llm_base_url: str = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1")
-    llm_model: str = os.getenv("LLM_MODEL", "gpt-4o-mini")
+    llm_base_url: str = os.getenv("LLM_BASE_URL", "https://api.deepseek.com")
+    llm_model: str = os.getenv("LLM_MODEL", "deepseek-chat")
 
     rate_limit_per_min: int = int(os.getenv("HUB_RATE_LIMIT", "30"))
     company_name: str = "FitFlow Studios"

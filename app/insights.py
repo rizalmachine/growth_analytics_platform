@@ -129,7 +129,7 @@ def _mape(actual: list[float], pred: list[float]) -> float:
     return round(sum(abs(a - p) / a for a, p in pairs) / len(pairs) * 100, 1)
 
 
-def forecast_revenue(horizon: int = 3) -> dict:
+def forecast_revenue(horizon: int = 3, method_param: str | None = None) -> dict:
     """Forecast monthly revenue with 3 methods + a rolling backtest that picks
     the winner by MAPE. Honest model comparison is the point (DS signal)."""
     rows = db.rows("""
@@ -159,6 +159,9 @@ def forecast_revenue(horizon: int = 3) -> dict:
         backtest[name] = _mape(errs_actual, errs_pred)
 
     best = min(backtest, key=lambda k: backtest[k])
+    # allow user override
+    if method_param and method_param in methods:
+        best = method_param
     fc_vals = methods[best](vals, horizon)
     # crude CI band from backtest error
     err = (backtest[best] or 10) / 100

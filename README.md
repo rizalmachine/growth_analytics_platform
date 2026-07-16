@@ -1,6 +1,6 @@
-# Lumen
+# Growth Analytics Platform by rizalbu
 
-> *Repo folder is still `growth-command-hub/`; the product is named **Lumen**.*
+> *Repo folder is still `growth-command-hub/`; the product is named **Growth Analytics Platform**.*
 
 A premium **analytics command center** for *FitFlow Studios*, a fictional
 12-studio fitness chain. Solarized light/dark themes, a 3D login landing,

@@ -109,11 +109,33 @@ def _read_sheet(path: Path):
     return header, rows
 
 
+def resolve_contract(header: list[str]) -> Contract | None:
+    """Pick the contract whose alias map best covers this sheet's headers,
+    requiring all of its required columns to be present. Truly multi-contract;
+    falls back to the sole contract if there is only one."""
+    norm = [h.strip().lower() for h in header]
+    best, best_score = None, -1
+    for contract in CONTRACTS.values():
+        amap = contract.alias_map()
+        mapped = {amap[h] for h in norm if h in amap}
+        required = {c.name for c in contract.columns if c.required}
+        if not required.issubset(mapped):
+            continue
+        if len(mapped) > best_score:
+            best, best_score = contract, len(mapped)
+    if best is None and len(CONTRACTS) == 1:
+        best = next(iter(CONTRACTS.values()))
+    return best
+
 def sync_sheet(sheet_file: Path, con: duckdb.DuckDBPyConnection) -> dict:
     t0 = datetime.now(timezone.utc)
-    sheet = CONTRACTS["studio_daily_log"].sheet
-    contract = CONTRACTS["studio_daily_log"]
     header, rows = _read_sheet(sheet_file)
+    contract = resolve_contract(header)
+    if contract is None:
+        return {"sync_id": "", "sheet_file": sheet_file.name, "status": "error_no_contract",
+                "rows_in": len(rows), "rows_valid": 0, "rows_error": 0, "rows_merged": 0,
+                "deletes": 0, "drift": [], "errors": ["No matching contract found."]}
+    sheet = contract.sheet
     content_hash = hashlib.sha1(json.dumps([header, rows]).encode()).hexdigest()[:16]
 
     sync_id = hashlib.sha1((str(sheet_file) + t0.isoformat()).encode()).hexdigest()[:10]

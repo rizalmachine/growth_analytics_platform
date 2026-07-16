@@ -7,7 +7,6 @@ the AI analyst's tool calls, so a figure in the chat always matches a chart.
 """
 from __future__ import annotations
 
-from functools import lru_cache
 from typing import Any
 
 from . import db
@@ -58,8 +57,17 @@ def _where(filters: dict | None) -> tuple[str, list[Any]]:
 
 # ---- dimensions / metadata ----------------------------------------------
 
-@lru_cache(maxsize=1)
+import time
+
+_dim_cache = None
+_dim_cache_time = 0
+
 def dimensions() -> dict:
+    global _dim_cache, _dim_cache_time
+    now = time.time()
+    if _dim_cache is not None and now - _dim_cache_time < 300:
+        return _dim_cache
+
     cities = [r["city"] for r in db.rows(
         "select distinct city from main_marts.dim_studio order by 1")]
     channels = [r["channel_name"] for r in db.rows(
@@ -70,7 +78,8 @@ def dimensions() -> dict:
     months = [r["year_month"] for r in db.rows(
         "select distinct year_month from main_marts.mart_executive_scorecard "
         "order by 1")]
-    return {
+    
+    _dim_cache = {
         "cities": cities,
         "channels": channels,
         "studios": studios,
@@ -79,6 +88,8 @@ def dimensions() -> dict:
         "month_min": months[0] if months else None,
         "month_max": months[-1] if months else None,
     }
+    _dim_cache_time = now
+    return _dim_cache
 
 
 # ---- Overview ------------------------------------------------------------

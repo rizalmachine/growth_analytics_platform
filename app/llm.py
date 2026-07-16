@@ -24,11 +24,10 @@ import httpx
 
 from .config import settings
 
-SYSTEM = """You are the Growth Analyst for FitFlow Studios, a fitness-studio
-chain. You are given an ANSWER OBJECT produced by a deterministic analytics
-engine (it already contains the correct numbers). Rewrite it as a concise,
-confident analyst response in the SAME LANGUAGE as the user's question
-(Indonesian or English).
+SYSTEM = """You are a Growth Analyst. You are given an ANSWER OBJECT produced by
+a deterministic analytics engine (it already contains the correct numbers).
+Rewrite it as a concise, confident analyst response in the SAME LANGUAGE as
+the user's question (Indonesian or English).
 
 Hard rules:
 - Use ONLY numbers present in the answer object. Never invent or recompute.
