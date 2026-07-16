@@ -21,7 +21,7 @@ from .rate_limit import limiter
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Auto-bootstrap dummy warehouse if running standalone and missing
+    # Auto-bootstrap full synthetic warehouse if running standalone and missing
     from pathlib import Path
     import sys
     db_p = Path(settings.db_path)
@@ -29,10 +29,14 @@ async def lifespan(app: FastAPI):
         root = Path(__file__).resolve().parents[1]
         sys.path.append(str(root))
         try:
-            from data_gen.bootstrap_db import bootstrap
-            bootstrap(str(db_p))
+            from data_gen.deploy_bootstrap import generate
+            generate(str(db_p))
         except ImportError:
-            pass
+            try:
+                from data_gen.bootstrap_db import bootstrap
+                bootstrap(str(db_p))
+            except ImportError:
+                pass
     yield
 
 app = FastAPI(title="Growth Command Hub", version="1.0.0", lifespan=lifespan)
