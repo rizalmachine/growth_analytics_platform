@@ -1,75 +1,59 @@
 # Growth Analytics Platform by rizalbu
 
-> *Repo folder is still `growth-command-hub/`; the product is named **Growth Analytics Platform**.*
+> *Repo folder is `growth-command-hub/`; the product is **Growth Analytics Platform**.*
 
 A premium **analytics command center** for *FitFlow Studios*, a fictional
 12-studio fitness chain. Solarized light/dark themes, a 3D login landing,
 executive scorecard, funnel explorer, channel economics, revenue forecasting,
-a statistical anomaly scanner, live dbt data-quality + lineage, governed
-multi-source data sync, and an **AI Analyst that answers in Indonesian or
-English with real numbers, charts, and the SQL behind them — no API key
-required**, with one-click upgrade to DeepSeek or Claude.
+a statistical anomaly scanner, a global member-flow map, a governed data-sync
+layer, dbt lineage + data-quality, a live **read-only SQL workspace**, and an
+**AI Agents workspace** with an Orchestrator that routes work across 18
+specialized agents. The **AI Analyst** answers in Indonesian or English with
+real numbers, charts, and the SQL behind them — **no API key required**, with
+one-click upgrade to DeepSeek or Claude.
 
 **Demo login:** `try` / `tryon`.
 
 > **100% synthetic data. Fictional company.** No real brands, customers, or
-> numbers. The warehouse is reused from the companion `funnel-warehouse`
-> project (also synthetic).
-
-> **100% synthetic data. Fictional company.** No real brands, customers, or
-> numbers. The warehouse is reused from the companion `funnel-warehouse`
-> project (also synthetic).
+> numbers. The warehouse is auto-bootstrapped on first run (no external
+> dependency); it mirrors the companion `funnel-warehouse` schema.
 
 ---
 
 ## Why it's interesting
 
-- **AI Analyst that works with no key — and upgrades to a real LLM in one click.**
+- **AI Analyst that works with no key — upgrades to a real LLM in one click.**
   A deterministic natural-language-to-SQL engine parses intent (metric ×
   dimension × period × comparison) from bilingual text, runs *parameterized,
   mart-only* queries, and returns prose + an ECharts chart + the query
-  provenance. Open the ⚙️ settings to plug in **DeepSeek or Claude (Anthropic)**
-  — or any OpenAI-compatible endpoint — and the model adds fluent narration on
-  top. Every number still comes from the engine ("no naked numbers").
-- **Connect data from anywhere.** A Data Sources page presents a connector
-  catalog — Postgres, BigQuery, Snowflake, S3/data-lake, Sheets, Excel, REST,
-  Kafka — framed as one governed semantic layer the AI Analyst queries across.
-- **Premium, themeable UI.** Light/dark toggle, command palette (⌘K), Sankey
-  acquisition flow, a city×month CR heatmap, an interactive dbt lineage graph,
-  animated KPI counters, and 3D card tilt.
+  provenance. Open ⚙️ to plug in **DeepSeek or Claude** (or any
+  OpenAI-compatible endpoint); the model narrates. Every number still comes
+  from the engine ("no naked numbers").
+- **AI Agents workspace.** 18 role agents + an **Orchestrator** that scores a
+  request against the roster, fans out to the top-N (max 3), and synthesises a
+  unified answer. Actions: chat, assign task, create deliverable, review work,
+  collaborate — persisted in a DuckDB state store.
+- **Live SQL Workspace.** Write `SELECT` against the warehouse with a schema
+  browser, results grid, and CSV export — guarded read-only (SELECT-only,
+  file-function blocklist, row cap, statement timeout).
+- **Member Origins map.** ECharts world map with animated origin→hub flow
+  lines + member bubbles, from a self-made geo dataset (real city lat/lng →
+  fictional FitFlow hubs).
 - **It finds the story itself.** A rolling z-score scanner flags that
-  *Crestline's* lead-quality collapses from September (−27.5%, z ≈ −7.4) while
-  blended averages stay flat. The AI explains *why* (largest-drag channel),
-  and the insight deep-links into a pre-filtered funnel view.
-- **Real data engineering on screen.** The Data Quality page parses live dbt
-  artifacts (`manifest.json`, `run_results.json`): test pass rates, freshness,
-  and an interactive **lineage graph** (staging → marts).
-- **Governed spreadsheet ingestion (Sheet Sync).** Ops keep working in
-  spreadsheets; the hub ingests them with per-sheet contracts, **schema-drift
-  quarantine + mapping suggestions**, row validation, idempotent MERGE,
-  snapshots, and **deletion detection**.
-- **Premium UX.** Command palette (⌘K), streaming chat with inline charts,
-  sparkline KPIs with MoM deltas, skeleton loaders, CSV export, a guided demo
-  tour (`?tour=1`), reduced-motion support.
+  *Crestline's* lead-quality collapses from September while blended averages
+  stay flat, deep-linking into a pre-filtered funnel view.
+- **Real data engineering on screen.** Data Quality + Model Lineage parse dbt
+  artifacts (or synthesize equivalents from live row counts on a standalone
+  deploy); governed spreadsheet ingestion with schema-drift quarantine,
+  validation, idempotent MERGE, and deletion detection.
+- **Premium, themeable UI.** Solarized light/dark, ⌘K palette, streaming chat
+  with inline charts, skeleton loaders, guided tour (`?tour=1`).
 
 ## Stack
 
-FastAPI · DuckDB (read-only) · vanilla JS SPA + ECharts · pytest. No build
-step, no framework lock-in. Everything runs locally.
-
-## Connect a real AI model (optional)
-
-The chat works fully with **zero configuration**. To add LLM narration, click
-the ⚙️ icon (top-right) → pick a provider → paste your key → *Test & connect*:
-
-| Provider | Picks | Default model |
-|---|---|---|
-| **DeepSeek** | OpenAI-compatible | `deepseek-chat` |
-| **Claude** | Anthropic `/v1/messages` | `claude-opus-4-8` (or `claude-haiku-4-5`, `claude-sonnet-4-6`) |
-| **OpenAI-compat** | OpenAI / OpenRouter / Groq / Ollama | `gpt-4o-mini` |
-
-The key stays in server memory for the session only — never sent to the
-browser, never committed. You can also preset it via `.env` (see `.env.example`).
+FastAPI · DuckDB (read-only) · vanilla JS SPA + ECharts · sqlglot (SQL
+guardrails) · pytest. No build step, no framework lock-in. Runs locally or in
+Docker.
 
 ## Quickstart
 
@@ -78,72 +62,96 @@ cd growth-command-hub
 uv venv -p 3.12 .venv
 uv pip install -r requirements.txt
 
-# (the warehouse comes from ../funnel-warehouse, already built)
-# initialize the Sheet Sync demo (emulated messy spreadsheets):
+# warehouse auto-bootstraps on first boot if missing; seed the sync demo:
 .venv/Scripts/python -m sheetsync.seed
 .venv/Scripts/python -m sheetsync.run
 
-# run the app
 .venv/Scripts/python -m uvicorn app.main:app --port 8077
-# open http://127.0.0.1:8077          (add ?tour=1 for the guided tour)
+# open http://127.0.0.1:8077   (login try / tryon · add ?tour=1 for the tour)
 ```
 
-(macOS/Linux: use `.venv/bin/...`.)
+(macOS/Linux: use `.venv/bin/...`. Docker: `docker compose up`.)
+
+## Connect a real AI model (optional)
+
+Chat works with **zero config**. To add LLM narration, click ⚙️ → pick a
+provider → paste key → *Test & connect*:
+
+| Provider | Picks | Default model |
+|---|---|---|
+| **DeepSeek** | OpenAI-compatible | `deepseek-chat` |
+| **Claude** | Anthropic `/v1/messages` | `claude-opus-4-8` |
+| **OpenAI-compat** | OpenAI / OpenRouter / Groq / Ollama | `gpt-4o-mini` |
+
+Key stays in server memory for the session — never sent to the browser, never
+committed. Can also preset via `.env` (see `.env.example`).
 
 ## Pages
 
 | Section | Page | Highlights |
 |---|---|---|
 | Analytics | Overview | KPI tiles + MoM deltas, revenue vs spend, auto-insights feed |
-| | Funnel Explorer | conversion funnel, stage drop-off, lead→purchase lag |
+| | Funnel Explorer | multi-stage funnel + acquisition sources, drop-off, cohort lag |
 | | Channels & Spend | CAC/CPL/ROAS league, spend→revenue scatter, SCD2 history |
 | | Studios | league table with target attainment bars |
 | | Revenue & Targets | plan-mix stack, attainment vs target, price-book changes |
-| Data Science | Forecast | 3-method forecast + **rolling-origin backtest (MAPE)** |
-| | Anomalies | rolling z-score scanner across city/metric |
-| Engineering | Data Quality | dbt tests, freshness, **live lineage graph** |
-| | Sheet Sync | contracts, drift quarantine, deletion detection |
+| | Forecast | 3-method forecast + rolling-origin backtest (MAPE) |
+| | Anomalies | rolling z-score scanner + city×month CR heatmap |
+| | Member Origins | world map, animated origin→hub flows, location intelligence |
+| Workspace | AI Agents | 18 agents + Orchestrator; tasks, deliverables, reviews, collaborations |
+| | SQL Workspace | read-only SQL editor, schema browser, results, CSV export |
+| Engineering | Data Sources | multi-source connector catalog |
+| | Model Lineage | dbt model graph (staging → marts) |
+| | Data Quality | dbt tests + freshness |
+| | Data Sync | contracts, drift quarantine, deletion detection |
 | Everywhere | AI Analyst | streaming chat, charts in-bubble, SQL provenance |
 
-## Ask the AI Analyst (examples)
+## Ask the AI Analyst / Orchestrator
 
 ```
 revenue Brightwater Q3
 kenapa CR Crestline turun September?
 CAC per channel last month
 which studios miss target?
-forecast next month revenue
+analyze retention then propose a growth plan   # → Orchestrator fans out
 ```
 
 ## Architecture
 
 ```
-Browser SPA (web/) ──fetch──▶ FastAPI (app/)
-  ECharts, ⌘K, chat            ├─ queries.py   parameterized, mart-only SQL
-                              ├─ analyst.py   NLQ engine (tier-1) ─┐
-  SSE stream  ◀───────────────┤  llm.py       optional narration  │ no naked
-                              ├─ insights.py  z-score + forecast   │ numbers
-                              ├─ quality.py   dbt artifact parser  │
-                              └─ rate_limit   token bucket         ┘
+Browser SPA (web/) ──fetch (Bearer auth)──▶ FastAPI (app/)
+  ECharts · ⌘K · chat        ├─ queries.py       parameterized, mart-only SQL
+                             ├─ analyst.py       NL→SQL engine (tier-1) ─┐
+  SSE stream  ◀──────────────┤  llm.py           optional narration      │ no
+                             ├─ coordinator.py   fan-out agent routing    │ naked
+                             ├─ agents.py        roster + state store     │ numbers
+                             ├─ sql_workspace.py guarded read-only SQL    │
+                             ├─ funnel_detail.py multi-stage funnel       │
+                             ├─ insights.py      z-score + forecast       │
+                             └─ quality.py       dbt artifacts / synth    ┘
                                    │ read-only
                                    ▼
-        DuckDB warehouse (../funnel-warehouse)   +   sheetsync/ (governed CSV→DuckDB)
+        DuckDB warehouse (auto-bootstrap)  +  sheetsync/ (governed CSV→DuckDB)
 ```
 
 ## Tests
 
 ```bash
-.venv/Scripts/python -m pytest tests/ -q      # 15 tests: NLQ, anomaly, forecast, sheet-sync
+.venv/Scripts/python -m pytest tests/ -q     # NLQ, anomaly, forecast, sheet-sync
 ```
 
 ## Docs
 
 - [ADR-001 — Two-tier AI Analyst (deterministic-first)](docs/adr/001-two-tier-analyst.md)
-- [Demo capture checklist + LinkedIn drafts](docs/linkedin_kit.md)
+- [ADR-002 — Sheet-sync contracts](docs/adr/002-sheetsync-contracts.md)
+- [ADR-003 — Auth & rate limiting](docs/adr/003-auth-rate-limit.md)
+- [ADR-004 — SSE streaming](docs/adr/004-sse-streaming.md)
+- [ADR-005 — AI Coordinator (fan-out routing)](docs/adr/005-ai-coordinator.md)
+- [ADR-006 — SQL Workspace guardrails](docs/adr/006-sql-workspace.md)
+- [AI Studio design blueprint](docs/ai-studio.md) · [LinkedIn kit](docs/linkedin_kit.md)
 
 ## Privacy
 
-Built as an anonymized, upgraded reimagining of a generic growth-ops pattern.
-No employer, brand, product, or person names; no real schemas or data. All
-figures synthetic. The optional Google Sheets connector is the only path that
-touches external data and is off by default.
+Anonymized reimagining of a generic growth-ops pattern. No employer, brand,
+product, or person names; no real schemas or data. All figures synthetic.
+Optional external connectors (Google Sheets, LLM providers) are off by default.
